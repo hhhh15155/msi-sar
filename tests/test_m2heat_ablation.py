@@ -13,6 +13,29 @@ from baselines.m2heat.model import M2Heat
 
 
 class M2HeatAblationTests(unittest.TestCase):
+    def test_center_pooling_keeps_private_weights_and_uses_center_window(self):
+        from baselines.m2heat.ablation import CENTER_POOL_VARIANT, M2HeatAblation
+        from scripts.run_m2heat_ablations import make_tasks
+
+        torch.set_num_threads(1)
+        torch.manual_seed(42)
+        reference = M2HeatAblation('private', patch_size=13).state_dict()
+        torch.manual_seed(42)
+        variant = M2HeatAblation(CENTER_POOL_VARIANT, patch_size=13)
+        self.assertEqual(variant.state_dict().keys(), reference.keys())
+        for name, weight in variant.state_dict().items():
+            torch.testing.assert_close(weight, reference[name], rtol=0, atol=0)
+        features = torch.zeros(2, 32, 13, 13)
+        features[..., 5:8, 5:8] = 1
+        pooled = variant.net.model.cls.features[-1](features)
+        torch.testing.assert_close(pooled, torch.full((2, 32, 1, 1), 0.5 * (1 + 9 / 169)))
+        with self.assertRaises(ValueError):
+            M2HeatAblation(CENTER_POOL_VARIANT, patch_size=1)
+        tasks = make_tasks('private_pooling')
+        self.assertEqual({(task['variant'], task['dataset']) for task in tasks},
+                         {(CENTER_POOL_VARIANT, name) for name in ('yrd', 'yrd2509new', 'grss07')})
+        self.assertEqual(len(tasks), 3)
+
     def test_private_parts_share_the_head_and_use_disjoint_raw_channel_slots(self):
         from baselines.m2heat.ablation import M2HeatAblation
         torch.set_num_threads(1)

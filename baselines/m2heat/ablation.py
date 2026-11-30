@@ -9,12 +9,26 @@ from baselines._hsi_adapters.m2heat_patch import _m2heat
 VARIANTS = ('wo_specific_hco', 'wo_shared_hco', 'wo_cff')
 MODULE_VARIANTS = ('linear_base', 'private', 'private_shared', 'private_fusion')
 PRIVATE_PART_VARIANTS = ('private_neither', 'private_stem_only', 'private_hclayer_only')
-SUITE_VARIANTS = {'legacy': VARIANTS, 'modules': MODULE_VARIANTS, 'private_parts': PRIVATE_PART_VARIANTS}
-CONFIGURED_VARIANTS = MODULE_VARIANTS + PRIVATE_PART_VARIANTS
+CENTER_POOL_VARIANT = 'private_center_pool'
+SUITE_VARIANTS = {
+    'legacy': VARIANTS,
+    'modules': MODULE_VARIANTS,
+    'private_parts': PRIVATE_PART_VARIANTS,
+    'private_pooling': (CENTER_POOL_VARIANT,),
+}
+CONFIGURED_VARIANTS = MODULE_VARIANTS + PRIVATE_PART_VARIANTS + (CENTER_POOL_VARIANT,)
 
 _NO_PRIVATE_HCLAYERS = ('wo_specific_hco', 'private_neither', 'private_stem_only')
 _NO_STEMS = ('private_neither', 'private_hclayer_only')
-_AVERAGE_PRIVATE_ONLY = ('private',) + PRIVATE_PART_VARIANTS
+_AVERAGE_PRIVATE_ONLY = ('private',) + PRIVATE_PART_VARIANTS + (CENTER_POOL_VARIANT,)
+
+
+class _CenterGlobalAveragePool(nn.Module):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        row, col = (size // 2 for size in x.shape[-2:])
+        center = x[..., row - 1:row + 2, col - 1:col + 2]
+        global_mean = torch.nn.functional.adaptive_avg_pool2d(x, 1)
+        return (global_mean + center.mean(dim=(-2, -1), keepdim=True)) * 0.5
 
 
 class _AblatedCore(_m2heat.M2Heat):
@@ -42,6 +56,8 @@ class _AblatedCore(_m2heat.M2Heat):
             removed += ('stem_hsi', 'stem_aux')
         for name in removed:
             delattr(self, name)
+        if variant == CENTER_POOL_VARIANT:
+            self.cls.features[-1] = _CenterGlobalAveragePool()
 
     def forward(self, hsi, auxiliary):
         if self.variant in _NO_STEMS:
@@ -77,6 +93,8 @@ class M2HeatAblation(nn.Module):
         if int(patch_size) <= 0 or int(patch_size) % 2 != 1:
             raise ValueError('patch_size must be a positive odd integer')
         self.patch_size = int(patch_size)
+        if variant == CENTER_POOL_VARIANT and self.patch_size < 3:
+            raise ValueError('Center pooling requires patch_size >= 3')
         self.spectral_channels = int(spectral_channels)
         self.num_channels = self.spectral_channels + int(sar_channels)
         self.variant = variant

@@ -1,5 +1,11 @@
 # M2Heat 核心模块消融
 
+## P 的中心池化对照（2026-11-30）
+
+`--suite private_pooling` 只训练 `private_center_pool`。在 P 的原分类头中，把全局平均池化替换为中心 `3×3` 均值与全局均值各占一半。双 Stem、双专属 HCLayer、模态平均融合及分类头其他层沿用 P，参数量相同。使用三份原主实验配置和种子 `202201–202205`，共 15 次训练，与 `20261108_modules_116/private` 中已完成的 P 按种子配对。
+
+队列结束后可用 `scripts/compare_m2heat_pooling.py --batch-dir <新批次目录> --private-dir <旧批次目录>/private/yrd` 生成 `yrd_window_groups.json`。脚本核对两组保存的划分，在测试像素中筛选 `11×11` 完整标注的窗口，分别报告 `11×11` 同类、中心 `3×3` 同类但外围含其他类、中心 `3×3` 含多类的样本数、准确率和配对差值。已有最优种子的标注预测图可直接读取，其余种子使用各自的最后 epoch checkpoint 仅推理测试划分。
+
 ## 2026-11-09 专属路径的 Stem × HCLayer 对照
 
 使用 `--suite private_parts`。两因素为双 Stem 和双专属 HCLayer。`private_neither` 两者都关闭，`private_stem_only` 仅用双 Stem 的前 64 通道，`private_hclayer_only` 仅用双 HCLayer，两者都开启的 P 复用 116 批次 `20261108_modules_116/private`。四格都使用逐元素平均与原分类头。关闭 Stem 时，通过固定补零把 MSI 放在前 MSI 通道、SAR 放在随后的 SAR 通道，各扩展到 64 通道。这个对齐操作无可训练参数，且在平均前保留两模态的各个原始通道。
