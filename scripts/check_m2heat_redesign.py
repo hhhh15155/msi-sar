@@ -87,6 +87,7 @@ def verify_crop_coordinates():
 def profile(device):
     if device.type != 'cuda':
         raise ValueError('--profile requires CUDA')
+    torch.cuda.init()
     names = ('anchor_graph', 'shared_fcm_ffm', 'masked_views', 'haar_full',
              'pad_both', 'frequency_soft', 'fdconv_msi', 'intervention_confidence')
     for name in names:
