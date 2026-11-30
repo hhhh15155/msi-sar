@@ -13,6 +13,57 @@ from baselines.m2heat.model import M2Heat
 
 
 class M2HeatAblationTests(unittest.TestCase):
+    def test_heat_compensation_matches_private_and_routes_the_local_input(self):
+        from baselines.m2heat.ablation import HEAT_COMPENSATION_VARIANTS, M2HeatAblation
+        from scripts.run_m2heat_ablations import make_tasks
+
+        torch.set_num_threads(1)
+        torch.manual_seed(42)
+        reference = M2HeatAblation('private', patch_size=13).eval()
+        rng_state = torch.random.get_rng_state()
+        x = torch.randn(2, 1, 14, 13, 13)
+        with torch.no_grad():
+            reference_output = reference(x)
+
+        for variant in HEAT_COMPENSATION_VARIANTS:
+            with self.subTest(variant=variant):
+                torch.manual_seed(42)
+                model = M2HeatAblation(variant, patch_size=13).eval()
+                torch.testing.assert_close(torch.random.get_rng_state(), rng_state, rtol=0, atol=0)
+                self.assertEqual(sum(p.numel() for p in model.parameters())
+                                 - sum(p.numel() for p in reference.parameters()), 1152)
+                with torch.no_grad():
+                    torch.testing.assert_close(model(x), reference_output, rtol=0, atol=0)
+                model.train()
+                torch.nn.functional.cross_entropy(model(x), torch.tensor([0, 7])).backward()
+                core = model.net.model
+                for layer, fve in ((core.hclayer_hsi, core.fves_hsi), (core.hclayer_aux, core.fves_aux)):
+                    self.assertFalse(hasattr(layer.layers[0]['hco'], 'local_weight'))
+                    hco = layer.layers[-1]['hco']
+                    self.assertTrue(torch.isfinite(hco.local_weight.grad).all())
+                    self.assertGreater(hco.local_weight.grad.abs().sum().item(), 0)
+
+                    cache = {}
+                    with hco.block.linear.register_forward_hook(
+                        lambda _m, _i, out: cache.update(projected=out)
+                    ), hco.block.out_norm.register_forward_pre_hook(
+                        lambda _m, args: cache.update(diffused=args[0])
+                    ), torch.no_grad():
+                        features = torch.randn(2, 64, 13, 13)
+                        hco.block(features, fve)
+                    pre_heat, gate = cache['projected'].chunk(2, dim=-1)
+                    diffused = cache['diffused']
+                    local_input = pre_heat - diffused if variant == 'private_hco_residual_conv' else pre_heat
+                    with torch.no_grad():
+                        hco.local_weight[:, 0, 1, 1] = 0.125
+                        gated = hco.block.out_norm(diffused + 0.125 * local_input) * torch.nn.functional.silu(gate)
+                        expected = hco.block.out_linear(gated).permute(0, 3, 1, 2)
+                        torch.testing.assert_close(hco(features, fve), expected, rtol=0, atol=0)
+
+        tasks = make_tasks('private_heat_compensation')
+        self.assertEqual(len(tasks), 6)
+        self.assertEqual({t['variant'] for t in tasks}, set(HEAT_COMPENSATION_VARIANTS))
+
     def test_difference_fusion_starts_as_private_and_learns_signed_projection(self):
         from baselines.m2heat.ablation import DIFFERENCE_FUSION_VARIANT, M2HeatAblation
         from scripts.run_m2heat_ablations import make_tasks

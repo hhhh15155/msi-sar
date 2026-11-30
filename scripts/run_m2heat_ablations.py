@@ -48,7 +48,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch-dir', required=True)
     parser.add_argument('--suite', choices=('legacy', 'modules', 'private_parts', 'private_pooling',
-                                            'private_difference'), default='legacy')
+                                            'private_difference', 'private_heat_compensation'), default='legacy')
     parser.add_argument('--gpu', type=int, default=0)
     parser.add_argument('--max-parallel', type=int, choices=(1, 2, 3), default=1)
     parser.add_argument('--reserve-mib', type=int, default=10000,

@@ -58,52 +58,77 @@ def summarize(batch_dir):
     return rows
 
 
-def compare_private(batch_dir: Path, reference_dir: Path) -> Path:
-    """Compare the difference-fusion trial against the saved P runs on matching splits."""
+def compare_variants(reference: Path, candidate: Path, reference_variant: str, candidate_variant: str) -> dict:
+    """Summarize two completed variants on matching configurations and pixel splits."""
     import numpy as np
 
-    from baselines.io import load_yaml, save_json
+    from baselines.io import load_yaml
     from baselines.m2heat.ablation_experiment import completed_metrics
     from baselines.m2heat.metrics import aggregate_metrics
+
+    dataset = candidate.name
+    ref_config = load_yaml(reference / 'config.yaml')
+    new_config = load_yaml(candidate / 'config.yaml')
+    expected = dict(ref_config, ablation=candidate_variant, output_root=new_config['output_root'])
+    if ref_config['ablation'] != reference_variant or new_config != expected:
+        raise ValueError(f'{dataset}: expected matching {reference_variant} and {candidate_variant} configurations')
+    if load_yaml(reference / 'dataset_config.yaml') != load_yaml(candidate / 'dataset_config.yaml'):
+        raise ValueError(f'{dataset}: dataset configuration mismatch')
+    reference_runs = completed_metrics(reference, ref_config)
+    candidate_runs = completed_metrics(candidate, new_config)
+    class_names = reference_runs[0]['class_names']
+    deltas = []
+    for old, new in zip(reference_runs, candidate_runs):
+        seed = old['seed']
+        if old['class_names'] != class_names or new['class_names'] != class_names:
+            raise ValueError(f'{dataset} seed {seed}: class ordering mismatch')
+        with np.load(reference / f'seed_{seed}' / 'split.npz') as ref_split, np.load(
+            candidate / f'seed_{seed}' / 'split.npz'
+        ) as new_split:
+            for key in ('train_gt', 'test_gt'):
+                np.testing.assert_array_equal(ref_split[key], new_split[key], err_msg=f'{dataset} {seed} {key}')
+        deltas.append(dict(seed=seed, **{key: new[key] - old[key] for key in ('oa', 'aa', 'kappa')}))
+
+    row = dict(class_names=class_names, paired_delta_pp=aggregate_metrics(deltas), seed_deltas_pp=deltas)
+    for label, runs in ((reference_variant, reference_runs), (candidate_variant, candidate_runs)):
+        counts = np.asarray([r['confusion_matrix'] for r in runs], dtype=float)
+        totals = counts.sum(axis=2, keepdims=True)
+        percentages = np.divide(100 * counts, totals, out=np.zeros_like(counts), where=totals != 0)
+        row[label] = dict(aggregate=aggregate_metrics(runs), parameters=runs[0]['parameters'],
+                          class_acc_mean=np.mean([r['class_acc'] for r in runs], axis=0).tolist(),
+                          confusion_percent_mean=percentages.mean(axis=0).tolist())
+    return row
+
+
+def compare_private(batch_dir: Path, reference_dir: Path) -> Path:
+    from baselines.io import save_json
+    from baselines.m2heat.ablation import HEAT_COMPENSATION_VARIANTS
     from scripts.run_m2heat_ablations import make_tasks
 
-    rows = {}
-    for task in make_tasks('private_difference'):
-        dataset = task['dataset']
-        reference = reference_dir / dataset
-        candidate = batch_dir / task['variant'] / dataset
-        ref_config = load_yaml(reference / 'config.yaml')
-        new_config = load_yaml(candidate / 'config.yaml')
-        expected = dict(ref_config, ablation=task['variant'], output_root=new_config['output_root'])
-        if ref_config['ablation'] != 'private' or new_config != expected:
-            raise ValueError(f'{dataset}: expected matching P and difference-fusion configurations')
-        if load_yaml(reference / 'dataset_config.yaml') != load_yaml(candidate / 'dataset_config.yaml'):
-            raise ValueError(f'{dataset}: dataset configuration mismatch')
-        private_runs = completed_metrics(reference, ref_config)
-        candidate_runs = completed_metrics(candidate, new_config)
-        class_names = private_runs[0]['class_names']
-        deltas = []
-        for old, new in zip(private_runs, candidate_runs):
-            seed = old['seed']
-            if old['class_names'] != class_names or new['class_names'] != class_names:
-                raise ValueError(f'{dataset} seed {seed}: class ordering mismatch')
-            with np.load(reference / f'seed_{seed}' / 'split.npz') as ref_split, np.load(
-                candidate / f'seed_{seed}' / 'split.npz'
-            ) as new_split:
-                for key in ('train_gt', 'test_gt'):
-                    np.testing.assert_array_equal(ref_split[key], new_split[key], err_msg=f'{dataset} {seed} {key}')
-            deltas.append(dict(seed=seed, **{key: new[key] - old[key] for key in ('oa', 'aa', 'kappa')}))
-
-        row = dict(class_names=class_names, paired_delta_pp=aggregate_metrics(deltas), seed_deltas_pp=deltas)
-        for label, runs in (('private', private_runs), (task['variant'], candidate_runs)):
-            counts = np.asarray([r['confusion_matrix'] for r in runs], dtype=float)
-            totals = counts.sum(axis=2, keepdims=True)
-            percentages = np.divide(100 * counts, totals, out=np.zeros_like(counts), where=totals != 0)
-            row[label] = dict(aggregate=aggregate_metrics(runs), parameters=runs[0]['parameters'],
-                              class_acc_mean=np.mean([r['class_acc'] for r in runs], axis=0).tolist(),
-                              confusion_percent_mean=percentages.mean(axis=0).tolist())
-        rows[dataset] = row
-    output = batch_dir / 'paired_private.json'
+    status_path = batch_dir / 'queue_status.json'
+    suite = (json.loads(status_path.read_text(encoding='utf-8')).get('suite', 'legacy')
+             if status_path.exists() else 'private_difference')
+    tasks = make_tasks(suite)
+    if suite == 'private_heat_compensation':
+        local, residual = HEAT_COMPENSATION_VARIANTS
+        rows = {}
+        for dataset in dict.fromkeys(task['dataset'] for task in tasks):
+            private_dir = reference_dir / dataset
+            local_dir = batch_dir / local / dataset
+            residual_dir = batch_dir / residual / dataset
+            rows[dataset] = dict(
+                local_vs_private=compare_variants(private_dir, local_dir, 'private', local),
+                residual_vs_private=compare_variants(private_dir, residual_dir, 'private', residual),
+                residual_vs_local=compare_variants(local_dir, residual_dir, local, residual),
+            )
+        output = batch_dir / 'paired_heat_compensation.json'
+    elif suite == 'private_difference':
+        rows = {task['dataset']: compare_variants(reference_dir / task['dataset'],
+                                                 batch_dir / task['variant'] / task['dataset'],
+                                                 'private', task['variant']) for task in tasks}
+        output = batch_dir / 'paired_private.json'
+    else:
+        raise ValueError(f'No P comparison for suite {suite!r}')
     save_json(rows, output)
     return output
 

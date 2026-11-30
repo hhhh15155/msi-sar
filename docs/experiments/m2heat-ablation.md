@@ -1,5 +1,11 @@
 # M2Heat 核心模块消融
 
+## P 的热传导残差补偿对照（2026-11-30）
+
+`--suite private_heat_compensation` 调度 `private_hco_local_conv` 和 `private_hco_residual_conv`。改动位于双专属 HCLayer 各自最后一个 HCO 的逆 DCT 之后、原 LayerNorm 与门控之前。设进入 DCT 的空间特征为 `X`、原逆变换结果为 `L`，前者用 `L + DWConv(X)`，后者用 `L + DWConv(X−L)`。新增 `3×3` 深度卷积无偏置、零初始化、共 1,152 个权重。双路平均与原全局平均池化分类头继续用于两组。
+
+两组均使用三套原配置、200 epochs、训练 batch 128、测试 batch 1024 及种子 `202201–202205`，共 30 次新训练。原 P 复用 `20261108_modules_116/private`。主队列完成后用 `scripts/summarize_m2heat_ablations.py --batch-dir <新批次目录> --private-reference <旧批次目录>/private` 生成 `paired_heat_compensation.json`，逐个种子核对划分，并比较两组各自相对 P 及补偿组相对等参数对照的 OA、AA、Kappa、逐类准确率和归一化混淆矩阵。
+
 ## P 的差分融合对照（2026-11-30）
 
 `--suite private_difference` 仅调度 `private_difference_fusion`。取两路专属 HCLayer 的 64 通道特征 `M` 和 `S`。原分类头的首个 `1×1` 投影处理 `(M+S)/2`，新增无偏置的 `1×1` 投影处理 `(M-S)/2`。两项相加进入原 BN、激活、全局平均池化和分类层。差分投影的 2,048 个权重初始化为零，原参数和随机数状态与同种子的 P 一致。

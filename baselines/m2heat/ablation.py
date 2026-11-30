@@ -5,24 +5,29 @@ import torch
 from torch import nn
 
 from baselines._hsi_adapters.m2heat_patch import _m2heat
+from .heat_compensation import LocalHeatCompensation
 
 VARIANTS = ('wo_specific_hco', 'wo_shared_hco', 'wo_cff')
 MODULE_VARIANTS = ('linear_base', 'private', 'private_shared', 'private_fusion')
 PRIVATE_PART_VARIANTS = ('private_neither', 'private_stem_only', 'private_hclayer_only')
 CENTER_POOL_VARIANT = 'private_center_pool'
 DIFFERENCE_FUSION_VARIANT = 'private_difference_fusion'
+HEAT_COMPENSATION_VARIANTS = ('private_hco_local_conv', 'private_hco_residual_conv')
 SUITE_VARIANTS = {
     'legacy': VARIANTS,
     'modules': MODULE_VARIANTS,
     'private_parts': PRIVATE_PART_VARIANTS,
     'private_pooling': (CENTER_POOL_VARIANT,),
     'private_difference': (DIFFERENCE_FUSION_VARIANT,),
+    'private_heat_compensation': HEAT_COMPENSATION_VARIANTS,
 }
-CONFIGURED_VARIANTS = MODULE_VARIANTS + PRIVATE_PART_VARIANTS + (CENTER_POOL_VARIANT, DIFFERENCE_FUSION_VARIANT)
+CONFIGURED_VARIANTS = (MODULE_VARIANTS + PRIVATE_PART_VARIANTS + HEAT_COMPENSATION_VARIANTS
+                       + (CENTER_POOL_VARIANT, DIFFERENCE_FUSION_VARIANT))
 
 _NO_PRIVATE_HCLAYERS = ('wo_specific_hco', 'private_neither', 'private_stem_only')
 _NO_STEMS = ('private_neither', 'private_hclayer_only')
-_PRIVATE_ONLY = ('private', CENTER_POOL_VARIANT, DIFFERENCE_FUSION_VARIANT) + PRIVATE_PART_VARIANTS
+_PRIVATE_ONLY = (('private', CENTER_POOL_VARIANT, DIFFERENCE_FUSION_VARIANT)
+                 + PRIVATE_PART_VARIANTS + HEAT_COMPENSATION_VARIANTS)
 
 
 class _CenterGlobalAveragePool(nn.Module):
@@ -78,6 +83,10 @@ class _AblatedCore(_m2heat.M2Heat):
             self.cls.features[-1] = _CenterGlobalAveragePool()
         if variant == DIFFERENCE_FUSION_VARIANT:
             self.cls.features[0] = _MeanDifferenceProjection(self.cls.features[0])
+        if variant in HEAT_COMPENSATION_VARIANTS:
+            for layer in (self.hclayer_hsi, self.hclayer_aux):
+                block = layer.layers[-1]
+                block['hco'] = LocalHeatCompensation(block['hco'], use_residual=variant == 'private_hco_residual_conv')
 
     def forward(self, hsi, auxiliary):
         if self.variant in _NO_STEMS:
