@@ -17,6 +17,9 @@ def summarize(batch_dir):
     batch_dir = Path(batch_dir)
     status_path = batch_dir / 'queue_status.json'
     suite = json.loads(status_path.read_text(encoding='utf-8')).get('suite', 'legacy') if status_path.exists() else 'legacy'
+    if suite == 'redesign':
+        from baselines.m2heat.redesign_experiment import validate_redesign_config
+        validate_config = validate_redesign_config
     tasks = make_tasks(suite)
     rows, seeds, missing = [], [], []
     for task in tasks:
@@ -29,6 +32,18 @@ def summarize(batch_dir):
             continue
         aggregate = aggregate_metrics(results)
         row = dict(variant=task['variant'], dataset=task['dataset'], n=5, **aggregate)
+        if suite == 'redesign':
+            design = config['redesign']
+            row.update(family=design['family'], base=design['base'], training=design['training'])
+            if design['base'] == 'private':
+                ref = Path(design['reference_root']) / task['dataset']
+                deltas = []
+                for result in results:
+                    old = json.loads((ref / f"seed_{result['seed']}" / 'metrics.json').read_text(encoding='utf-8'))
+                    if old['class_names'] != result['class_names']:
+                        raise ValueError(f"Class ordering mismatch in saved P for {task['key']}")
+                    deltas.append({key: result[key] - old[key] for key in ('oa', 'aa', 'kappa')})
+                row.update({f'delta_p_{key}': value for key, value in aggregate_metrics(deltas).items()})
         if 'parameters' in results[0]:
             row['parameters'] = results[0]['parameters']
         for index, name in enumerate(results[0]['class_names']):

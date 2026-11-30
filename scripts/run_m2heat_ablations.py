@@ -16,6 +16,18 @@ SETTINGS = ('yrd_fs50', 'yrd2509new_fs50', 'grss07_custom')
 
 
 def make_tasks(suite='legacy'):
+    if suite == 'redesign':
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from baselines.m2heat.redesign_specs import GROUPS, FROZEN_VARIANTS
+        return [
+            dict(key=f'{variant}_{setting}', variant=variant, dataset=setting.split('_')[0],
+                 config=f'configs/m2heat_{setting}.yaml', status='pending', family=family,
+                 frozen=variant in FROZEN_VARIANTS)
+            for family, variants in GROUPS.items()
+            for setting in SETTINGS
+            for variant in variants
+        ]
     if suite != 'legacy':
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
@@ -48,12 +60,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch-dir', required=True)
     parser.add_argument('--suite', choices=('legacy', 'modules', 'private_parts', 'private_pooling',
-                                            'private_difference', 'private_heat_compensation'), default='legacy')
+                                            'private_difference', 'private_heat_compensation', 'redesign'), default='legacy')
     parser.add_argument('--gpu', type=int, default=0)
     parser.add_argument('--max-parallel', type=int, choices=(1, 2, 3), default=1)
     parser.add_argument('--reserve-mib', type=int, default=10000,
                         help='Per-task reservation determined by synthetic GPU profile')
     parser.add_argument('--expected-commit')
+    parser.add_argument('--private-reference', type=Path,
+                        help='Saved P batch directory used to verify redesign splits and load frozen references')
     parser.add_argument('--execute', action='store_true', help='Without this flag only print the task list')
     args = parser.parse_args()
     tasks = make_tasks(args.suite)
@@ -63,6 +77,9 @@ def main():
         raise RuntimeError('Execution requires the verified --expected-commit')
     if args.reserve_mib < 1024:
         raise ValueError('Unreasonable memory reservation')
+    redesign = args.suite == 'redesign'
+    if redesign and (args.private_reference is None or not args.private_reference.is_dir()):
+        parser.error('--suite redesign requires an existing --private-reference directory')
     gpu_uuid = subprocess.check_output(
         ['nvidia-smi', f'--id={args.gpu}', '--query-gpu=uuid', '--format=csv,noheader'],
         text=True).strip()
@@ -112,10 +129,13 @@ def main():
                     stream = log_path.open('x', encoding='utf-8')
                     env = dict(os.environ, CUDA_VISIBLE_DEVICES=gpu_uuid,
                                OMP_NUM_THREADS='2', MKL_NUM_THREADS='2', OPENBLAS_NUM_THREADS='2', PYTHONUNBUFFERED='1')
-                    command = [sys.executable, '-u', str(ROOT / 'scripts/train_eval_m2heat_ablation.py'),
+                    entry = 'train_eval_m2heat_redesign.py' if redesign else 'train_eval_m2heat_ablation.py'
+                    command = [sys.executable, '-u', str(ROOT / 'scripts' / entry),
                                '--config', pending['config'], '--batch-dir', str(directory)]
                     if args.suite != 'legacy':
                         command += ['--variant', pending['variant']]
+                    if redesign:
+                        command += ['--private-reference', str(args.private_reference.resolve())]
                     process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
                     pending.update(status='running', pid=process.pid, log=str(log_path), command=command)
                     active.append((pending, process, stream))
