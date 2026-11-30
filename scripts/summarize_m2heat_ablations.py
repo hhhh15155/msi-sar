@@ -58,7 +58,62 @@ def summarize(batch_dir):
     return rows
 
 
+def compare_private(batch_dir: Path, reference_dir: Path) -> Path:
+    """Compare the difference-fusion trial against the saved P runs on matching splits."""
+    import numpy as np
+
+    from baselines.io import load_yaml, save_json
+    from baselines.m2heat.ablation_experiment import completed_metrics
+    from baselines.m2heat.metrics import aggregate_metrics
+    from scripts.run_m2heat_ablations import make_tasks
+
+    rows = {}
+    for task in make_tasks('private_difference'):
+        dataset = task['dataset']
+        reference = reference_dir / dataset
+        candidate = batch_dir / task['variant'] / dataset
+        ref_config = load_yaml(reference / 'config.yaml')
+        new_config = load_yaml(candidate / 'config.yaml')
+        expected = dict(ref_config, ablation=task['variant'], output_root=new_config['output_root'])
+        if ref_config['ablation'] != 'private' or new_config != expected:
+            raise ValueError(f'{dataset}: expected matching P and difference-fusion configurations')
+        if load_yaml(reference / 'dataset_config.yaml') != load_yaml(candidate / 'dataset_config.yaml'):
+            raise ValueError(f'{dataset}: dataset configuration mismatch')
+        private_runs = completed_metrics(reference, ref_config)
+        candidate_runs = completed_metrics(candidate, new_config)
+        class_names = private_runs[0]['class_names']
+        deltas = []
+        for old, new in zip(private_runs, candidate_runs):
+            seed = old['seed']
+            if old['class_names'] != class_names or new['class_names'] != class_names:
+                raise ValueError(f'{dataset} seed {seed}: class ordering mismatch')
+            with np.load(reference / f'seed_{seed}' / 'split.npz') as ref_split, np.load(
+                candidate / f'seed_{seed}' / 'split.npz'
+            ) as new_split:
+                for key in ('train_gt', 'test_gt'):
+                    np.testing.assert_array_equal(ref_split[key], new_split[key], err_msg=f'{dataset} {seed} {key}')
+            deltas.append(dict(seed=seed, **{key: new[key] - old[key] for key in ('oa', 'aa', 'kappa')}))
+
+        row = dict(class_names=class_names, paired_delta_pp=aggregate_metrics(deltas), seed_deltas_pp=deltas)
+        for label, runs in (('private', private_runs), (task['variant'], candidate_runs)):
+            counts = np.asarray([r['confusion_matrix'] for r in runs], dtype=float)
+            totals = counts.sum(axis=2, keepdims=True)
+            percentages = np.divide(100 * counts, totals, out=np.zeros_like(counts), where=totals != 0)
+            row[label] = dict(aggregate=aggregate_metrics(runs), parameters=runs[0]['parameters'],
+                              class_acc_mean=np.mean([r['class_acc'] for r in runs], axis=0).tolist(),
+                              confusion_percent_mean=percentages.mean(axis=0).tolist())
+        rows[dataset] = row
+    output = batch_dir / 'paired_private.json'
+    save_json(rows, output)
+    return output
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--batch-dir', required=True)
-    summarize(parser.parse_args().batch_dir)
+    parser.add_argument('--batch-dir', required=True, type=Path)
+    parser.add_argument('--private-reference', type=Path, help='Write paired results against this saved P directory')
+    args = parser.parse_args()
+    if args.private_reference is None:
+        summarize(args.batch_dir)
+    else:
+        print(compare_private(args.batch_dir, args.private_reference))

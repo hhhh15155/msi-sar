@@ -1,5 +1,11 @@
 # M2Heat 核心模块消融
 
+## P 的差分融合对照（2026-11-30）
+
+`--suite private_difference` 仅调度 `private_difference_fusion`。取两路专属 HCLayer 的 64 通道特征 `M` 和 `S`。原分类头的首个 `1×1` 投影处理 `(M+S)/2`，新增无偏置的 `1×1` 投影处理 `(M-S)/2`。两项相加进入原 BN、激活、全局平均池化和分类层。差分投影的 2,048 个权重初始化为零，原参数和随机数状态与同种子的 P 一致。
+
+沿用三套主实验 YAML、种子 `202201–202205` 和统一训练协议，共 15 次新训练。`scripts/summarize_m2heat_ablations.py --batch-dir <新批次目录> --private-reference <旧批次目录>/private` 读取已有指标和数据划分，核对逐种子划分后生成 `paired_private.json`。报告提供 OA、AA、Kappa 配对差值、各类别平均准确率和按真实类归一化的平均混淆矩阵。原 P 复用 `20261108_modules_116/private`。
+
 ## P 的中心池化对照（2026-11-30）
 
 `--suite private_pooling` 只训练 `private_center_pool`。在 P 的原分类头中，把全局平均池化替换为中心 `3×3` 均值与全局均值各占一半。双 Stem、双专属 HCLayer、模态平均融合及分类头其他层沿用 P，参数量相同。使用三份原主实验配置和种子 `202201–202205`，共 15 次训练，与 `20261108_modules_116/private` 中已完成的 P 按种子配对。

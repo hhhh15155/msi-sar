@@ -10,17 +10,19 @@ VARIANTS = ('wo_specific_hco', 'wo_shared_hco', 'wo_cff')
 MODULE_VARIANTS = ('linear_base', 'private', 'private_shared', 'private_fusion')
 PRIVATE_PART_VARIANTS = ('private_neither', 'private_stem_only', 'private_hclayer_only')
 CENTER_POOL_VARIANT = 'private_center_pool'
+DIFFERENCE_FUSION_VARIANT = 'private_difference_fusion'
 SUITE_VARIANTS = {
     'legacy': VARIANTS,
     'modules': MODULE_VARIANTS,
     'private_parts': PRIVATE_PART_VARIANTS,
     'private_pooling': (CENTER_POOL_VARIANT,),
+    'private_difference': (DIFFERENCE_FUSION_VARIANT,),
 }
-CONFIGURED_VARIANTS = MODULE_VARIANTS + PRIVATE_PART_VARIANTS + (CENTER_POOL_VARIANT,)
+CONFIGURED_VARIANTS = MODULE_VARIANTS + PRIVATE_PART_VARIANTS + (CENTER_POOL_VARIANT, DIFFERENCE_FUSION_VARIANT)
 
 _NO_PRIVATE_HCLAYERS = ('wo_specific_hco', 'private_neither', 'private_stem_only')
 _NO_STEMS = ('private_neither', 'private_hclayer_only')
-_AVERAGE_PRIVATE_ONLY = ('private',) + PRIVATE_PART_VARIANTS + (CENTER_POOL_VARIANT,)
+_PRIVATE_ONLY = ('private', CENTER_POOL_VARIANT, DIFFERENCE_FUSION_VARIANT) + PRIVATE_PART_VARIANTS
 
 
 class _CenterGlobalAveragePool(nn.Module):
@@ -29,6 +31,22 @@ class _CenterGlobalAveragePool(nn.Module):
         center = x[..., row - 1:row + 2, col - 1:col + 2]
         global_mean = torch.nn.functional.adaptive_avg_pool2d(x, 1)
         return (global_mean + center.mean(dim=(-2, -1), keepdim=True)) * 0.5
+
+
+class _MeanDifferenceProjection(nn.Module):
+    """Reuse P's 1x1 on the mean and add a bias-free 1x1 on the signed difference."""
+
+    def __init__(self, projection: nn.Conv2d):
+        super().__init__()
+        self.weight = projection.weight
+        self.bias = projection.bias
+        self.difference_weight = nn.Parameter(torch.zeros_like(self.weight))
+
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        msi, sar = features.chunk(2, dim=1)
+        mean = torch.nn.functional.conv2d((msi + sar) / 2, self.weight, self.bias)
+        difference = torch.nn.functional.conv2d((msi - sar) / 2, self.difference_weight)
+        return mean + difference
 
 
 class _AblatedCore(_m2heat.M2Heat):
@@ -48,7 +66,7 @@ class _AblatedCore(_m2heat.M2Heat):
             'private_shared': ('cff', 'cof1', 'cof2'),
             'private_fusion': ('hclayer_fuse', 'fves_fuse', 'proj', 'cof2'),
         }.get(variant, ())
-        if variant in _AVERAGE_PRIVATE_ONLY:
+        if variant in _PRIVATE_ONLY:
             removed += ('hclayer_fuse', 'fves_fuse', 'proj', 'cff', 'cof1', 'cof2')
         if variant in _NO_PRIVATE_HCLAYERS:
             removed += ('hclayer_hsi', 'hclayer_aux', 'fves_hsi', 'fves_aux')
@@ -58,6 +76,8 @@ class _AblatedCore(_m2heat.M2Heat):
             delattr(self, name)
         if variant == CENTER_POOL_VARIANT:
             self.cls.features[-1] = _CenterGlobalAveragePool()
+        if variant == DIFFERENCE_FUSION_VARIANT:
+            self.cls.features[0] = _MeanDifferenceProjection(self.cls.features[0])
 
     def forward(self, hsi, auxiliary):
         if self.variant in _NO_STEMS:
@@ -72,7 +92,9 @@ class _AblatedCore(_m2heat.M2Heat):
         if self.variant not in _NO_PRIVATE_HCLAYERS:
             hsi = self.hclayer_hsi(hsi, self.fves_hsi)
             auxiliary = self.hclayer_aux(auxiliary, self.fves_aux)
-        if self.variant in _AVERAGE_PRIVATE_ONLY:
+        if self.variant == DIFFERENCE_FUSION_VARIANT:
+            return self.cls(torch.cat((hsi, auxiliary), dim=1))
+        if self.variant in _PRIVATE_ONLY:
             return self.cls((hsi + auxiliary) / 2)
         if self.variant == 'private_fusion':
             return self.cls(self.cff(hsi, auxiliary) * self.cof1)

@@ -47,7 +47,8 @@ def can_start(reservation, active_count, total, foreign_used, free):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch-dir', required=True)
-    parser.add_argument('--suite', choices=('legacy', 'modules', 'private_parts', 'private_pooling'), default='legacy')
+    parser.add_argument('--suite', choices=('legacy', 'modules', 'private_parts', 'private_pooling',
+                                            'private_difference'), default='legacy')
     parser.add_argument('--gpu', type=int, default=0)
     parser.add_argument('--max-parallel', type=int, choices=(1, 2, 3), default=1)
     parser.add_argument('--reserve-mib', type=int, default=10000,

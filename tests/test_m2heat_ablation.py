@@ -13,6 +13,49 @@ from baselines.m2heat.model import M2Heat
 
 
 class M2HeatAblationTests(unittest.TestCase):
+    def test_difference_fusion_starts_as_private_and_learns_signed_projection(self):
+        from baselines.m2heat.ablation import DIFFERENCE_FUSION_VARIANT, M2HeatAblation
+        from scripts.run_m2heat_ablations import make_tasks
+
+        torch.set_num_threads(1)
+        torch.manual_seed(42)
+        reference = M2HeatAblation('private', patch_size=13)
+        rng_state = torch.random.get_rng_state()
+        torch.manual_seed(42)
+        model = M2HeatAblation(DIFFERENCE_FUSION_VARIANT, patch_size=13)
+        torch.testing.assert_close(torch.random.get_rng_state(), rng_state, rtol=0, atol=0)
+        reference_weights = reference.state_dict()
+        weights = model.state_dict()
+        self.assertEqual(weights.keys() - reference_weights.keys(),
+                         {'net.model.cls.features.0.difference_weight'})
+        for name, weight in reference_weights.items():
+            torch.testing.assert_close(weights[name], weight, rtol=0, atol=0)
+
+        x = torch.randn(2, 1, 14, 13, 13)
+        reference.eval()
+        model.eval()
+        with torch.no_grad():
+            torch.testing.assert_close(model(x), reference(x), rtol=0, atol=0)
+        model.train()
+        torch.nn.functional.cross_entropy(model(x), torch.tensor([0, 7])).backward()
+        projection = model.net.model.cls.features[0]
+        self.assertEqual(projection.difference_weight.numel(), 2048)
+        self.assertTrue(torch.isfinite(projection.difference_weight.grad).all())
+        self.assertGreater(projection.difference_weight.grad.abs().sum().item(), 0)
+
+        msi = torch.randn(2, 64, 3, 3)
+        sar = torch.randn_like(msi)
+        with torch.no_grad():
+            projection.difference_weight.fill_(0.02)
+            msi_weight = (projection.weight + projection.difference_weight) / 2
+            sar_weight = (projection.weight - projection.difference_weight) / 2
+            expected = torch.nn.functional.conv2d(msi, msi_weight, projection.bias)
+            expected += torch.nn.functional.conv2d(sar, sar_weight)
+            torch.testing.assert_close(projection(torch.cat((msi, sar), dim=1)), expected)
+        tasks = make_tasks('private_difference')
+        self.assertEqual([(t['variant'], t['dataset']) for t in tasks],
+                         [(DIFFERENCE_FUSION_VARIANT, name) for name in ('yrd', 'yrd2509new', 'grss07')])
+
     def test_center_pooling_keeps_private_weights_and_uses_center_window(self):
         from baselines.m2heat.ablation import CENTER_POOL_VARIANT, M2HeatAblation
         from scripts.run_m2heat_ablations import make_tasks
