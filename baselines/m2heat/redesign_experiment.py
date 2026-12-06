@@ -19,9 +19,9 @@ from .ablation_experiment import SEEDS, completed_metrics
 from .dataset import PatchDataset, load_dataset, split_from_config
 from .infer import save_label_outputs
 from .metrics import aggregate_metrics, classification_metrics
-from .redesign import M2HeatRedesign
+from .redesign import build_redesign
 from .redesign_data import PairedPatches, diagnostics, fit_prototypes, fit_train_statistics, train_special_epoch
-from .redesign_specs import FROZEN_VARIANTS, FULL_VARIANTS, PAIRED_VARIANTS, VARIANT_GROUP
+from .redesign_specs import COUPLED_SETTINGS, FROZEN_VARIANTS, FULL_VARIANTS, PAIRED_VARIANTS, VARIANT_GROUP
 
 
 def validate_redesign_config(config):
@@ -40,7 +40,7 @@ def _model(config, classes, device, *, reference=False):
                      spectral_channels=config['spectral_channels'], sar_channels=config['sar_channels'])
     if reference:
         return M2HeatAblation('private', **arguments).to(device)
-    return M2HeatRedesign(config['ablation'], **arguments).to(device)
+    return build_redesign(config['ablation'], **arguments).to(device)
 
 
 def _record(config, dataset, target):
@@ -128,6 +128,9 @@ def train_redesign(config_path, batch_dir, variant, reference, seed=None):
     context = dict(family=group, base='full' if variant in FULL_VARIANTS else 'private',
                    frozen=frozen, training=training, views_per_training_target=2 if paired else 1,
                    reference_root=str(reference))
+    if group == 'coupled':
+        gate_input, exchange, readout = COUPLED_SETTINGS[variant]
+        context.update(gate_input=gate_input, exchange=exchange, readout=readout)
     config = validate_redesign_config(dict(base, ablation=variant, output_root=str(batch_dir), redesign=context))
     dataset_config = load_yaml(config['dataset_config'])
     device = torch.device(config['device'])
@@ -204,7 +207,7 @@ def train_redesign(config_path, batch_dir, variant, reference, seed=None):
             metrics.update(run=SEEDS.index(selected_seed), seed=selected_seed, ablation=variant, class_names=labels,
                            parameters=n_parameters, fitted_parameters=0 if frozen else n_parameters)
             p_model = None
-            if group in ('intervention', 'alignment', 'anchor', 'graph', 'rotation'):
+            if group in ('intervention', 'alignment', 'anchor', 'graph', 'rotation', 'coupled'):
                 p_model = _model(config, len(labels), device, reference=True)
                 _frozen_load(p_model, p_checkpoint, device)
             data = diagnostics(model, p_model, image, train_gt, test_gt, prediction, config, selected_seed, device)

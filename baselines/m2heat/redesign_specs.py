@@ -24,7 +24,17 @@ GROUPS = {
                      'intervention_missing', 'intervention_confidence'),
 }
 
+COUPLED_SETTINGS = {
+    'coupled_full': ('residual', 'local', 'connected'),
+    'coupled_local': ('residual', 'local', 'gap'),
+    'coupled_global': ('residual', 'global', 'gap'),
+    'coupled_feature_gate': ('feature', 'local', 'gap'),
+    'coupled_add': ('residual', 'add', 'gap'),
+    'coupled_geometric_readout': ('residual', 'local', 'geometric'),
+    'coupled_mean_readout': ('residual', 'local', 'mean_exchange'),
+}
 VARIANT_GROUP = {variant: group for group, variants in GROUPS.items() for variant in variants}
+VARIANT_GROUP.update(dict.fromkeys(COUPLED_SETTINGS, 'coupled'))
 FULL_VARIANTS = ('haar_low_full', 'haar_full', *GROUPS['shared'], *GROUPS['pad'])
 FROZEN_VARIANTS = (*GROUPS['prototype'], *GROUPS['alignment'])
 PAIRED_VARIANTS = tuple(variant for variant in GROUPS['anchor'] if variant != 'anchor_center')

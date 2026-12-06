@@ -16,10 +16,14 @@ SETTINGS = ('yrd_fs50', 'yrd2509new_fs50', 'grss07_custom')
 
 
 def make_tasks(suite='legacy'):
-    if suite == 'redesign':
+    if suite in ('redesign', 'coupled'):
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
-        from baselines.m2heat.redesign_specs import GROUPS, FROZEN_VARIANTS
+        from baselines.m2heat.redesign_specs import COUPLED_SETTINGS, GROUPS, FROZEN_VARIANTS
+        if suite == 'coupled':
+            return [dict(key=f'{variant}_{setting}', variant=variant, dataset=setting.split('_')[0],
+                         config=f'configs/m2heat_{setting}.yaml', status='pending', family='coupled', frozen=False)
+                    for variant in COUPLED_SETTINGS for setting in reversed(SETTINGS)]
         return [
             dict(key=f'{variant}_{setting}', variant=variant, dataset=setting.split('_')[0],
                  config=f'configs/m2heat_{setting}.yaml', status='pending', family=family,
@@ -60,7 +64,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch-dir', required=True)
     parser.add_argument('--suite', choices=('legacy', 'modules', 'private_parts', 'private_pooling',
-                                            'private_difference', 'private_heat_compensation', 'redesign'), default='legacy')
+                                            'private_difference', 'private_heat_compensation', 'redesign', 'coupled'),
+                        default='legacy')
+    parser.add_argument('--dataset', choices=('yrd', 'yrd2509new', 'grss07'), action='append',
+                        help='Only include these datasets in the independent batch')
     parser.add_argument('--gpu', type=int, default=0)
     parser.add_argument('--max-parallel', type=int, choices=(1, 2, 3), default=1)
     parser.add_argument('--reserve-mib', type=int, default=10000,
@@ -71,15 +78,17 @@ def main():
     parser.add_argument('--execute', action='store_true', help='Without this flag only print the task list')
     args = parser.parse_args()
     tasks = make_tasks(args.suite)
+    if args.dataset:
+        tasks = [task for task in tasks if task['dataset'] in args.dataset]
     if not args.execute:
         print(json.dumps(tasks, indent=2)); return
     if not args.expected_commit or git('rev-parse', 'HEAD') != args.expected_commit:
         raise RuntimeError('Execution requires the verified --expected-commit')
     if args.reserve_mib < 1024:
         raise ValueError('Unreasonable memory reservation')
-    redesign = args.suite == 'redesign'
+    redesign = args.suite in ('redesign', 'coupled')
     if redesign and (args.private_reference is None or not args.private_reference.is_dir()):
-        parser.error('--suite redesign requires an existing --private-reference directory')
+        parser.error(f'--suite {args.suite} requires an existing --private-reference directory')
     gpu_uuid = subprocess.check_output(
         ['nvidia-smi', f'--id={args.gpu}', '--query-gpu=uuid', '--format=csv,noheader'],
         text=True).strip()

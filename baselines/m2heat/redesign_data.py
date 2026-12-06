@@ -164,17 +164,17 @@ def _subset_scores(model, image, positions, device, *, offset=(0, 0), sar_only=F
 def diagnostics(model, reference, image, train_gt, test_gt, prediction, config, seed, device):
     """Run fixed probes after the final test evaluation, with held-out targets only."""
     group = model.group
-    if group not in ('graph', 'anchor', 'wavelet', 'alignment', 'intervention', 'rotation'):
+    if group not in ('graph', 'anchor', 'wavelet', 'alignment', 'intervention', 'rotation', 'coupled'):
         return {}
     size, channels = config['patch_size'], config['spectral_channels']
     common = dict(device=device, msi_channels=channels, patch_size=size)
     class_count = model.num_classes
     output = {}
-    if group in ('graph', 'anchor', 'wavelet'):
+    if group in ('graph', 'anchor', 'wavelet', 'coupled'):
         mixed, pure = neighborhood_masks(train_gt, test_gt)
         output['mixed_3x3'] = _edges_summary(mixed, prediction, test_gt, class_count)
         output['pure_3x3'] = _edges_summary(pure, prediction, test_gt, class_count)
-        if group in ('graph', 'anchor'):
+        if group in ('graph', 'anchor', 'coupled'):
             for label, mask in (('mixed', mixed), ('pure', pure)):
                 pos = _stratified(mask, test_gt, size // 2 + 2, seed, 48)
                 key = f'shifted_{label}'
@@ -189,6 +189,18 @@ def diagnostics(model, reference, image, train_gt, test_gt, prediction, config, 
                         all_correct=float(100 * np.mean(np.all(scores == correct_label, axis=0))),
                         any_flip=float(100 * np.mean(np.any(scores[1:] != scores[0], axis=0))),
                         per_window_accuracy=(100 * np.mean(scores == correct_label, axis=1)).tolist())
+        if group == 'coupled':
+            positions = _stratified(test_gt >= 0, test_gt, size // 2, seed, 64)
+            labels = test_gt[positions[:, 0], positions[:, 1]]
+            different = labels[:, None] != labels[None, :]
+            output['sar_replacement'] = {'n': int(len(positions))}
+            if different.any():
+                donors = positions[different.argmax(axis=1)]
+                for name, item in (('candidate', model), ('reference_p', reference)):
+                    clean = _subset_scores(item, image, positions, **common).argmax(1).numpy()
+                    changed = _subset_scores(item, image, positions, donors=donors, **common).argmax(1).numpy()
+                    output['sar_replacement'][name] = dict(clean=float(100 * np.mean(clean == labels)),
+                                                           replaced=float(100 * np.mean(changed == labels)))
         return output
 
     pos = _stratified(test_gt >= 0, test_gt, size // 2 + 2, seed, 64)

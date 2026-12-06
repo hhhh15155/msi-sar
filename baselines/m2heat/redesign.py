@@ -14,7 +14,15 @@ from .redesign_spatial import (
     BandConditioning, DirectionalStemInput, FourierKernel, GraphHeat, PatchAlignment,
     RotatedKernel, SpectralGroups, _interior, graph_neighbors,
 )
-from .redesign_specs import FULL_VARIANTS, GRAPH_SETTINGS, VARIANT_GROUP
+from .redesign_specs import COUPLED_SETTINGS, FULL_VARIANTS, GRAPH_SETTINGS, VARIANT_GROUP
+
+
+def build_redesign(variant, **kwargs):
+    if variant in COUPLED_SETTINGS:
+        from .coupled import CoupledM2Heat
+
+        return CoupledM2Heat(variant, **kwargs)
+    return M2HeatRedesign(variant, **kwargs)
 
 
 def intervention(x, msi_channels, mode, active=None):
@@ -38,6 +46,8 @@ def intervention(x, msi_channels, mode, active=None):
 class M2HeatRedesign(M2HeatAblation):
     def __init__(self, variant, *, num_classes, patch_size, spectral_channels, sar_channels):
         self.group = VARIANT_GROUP[variant]
+        if self.group == 'coupled':
+            raise ValueError('Use build_redesign for coupled heat variants')
         if int(patch_size) < 5:
             raise ValueError('Redesign experiments require an odd patch size of at least 5')
         if (int(spectral_channels), int(sar_channels)) not in ((10, 4), (6, 1)):

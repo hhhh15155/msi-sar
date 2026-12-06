@@ -16,11 +16,12 @@ def summarize(batch_dir):
     from scripts.run_m2heat_ablations import make_tasks
     batch_dir = Path(batch_dir)
     status_path = batch_dir / 'queue_status.json'
-    suite = json.loads(status_path.read_text(encoding='utf-8')).get('suite', 'legacy') if status_path.exists() else 'legacy'
-    if suite == 'redesign':
+    state = json.loads(status_path.read_text(encoding='utf-8')) if status_path.exists() else {}
+    suite = state.get('suite', 'legacy')
+    if suite in ('redesign', 'coupled'):
         from baselines.m2heat.redesign_experiment import validate_redesign_config
         validate_config = validate_redesign_config
-    tasks = make_tasks(suite)
+    tasks = state.get('tasks') or make_tasks(suite)
     rows, seeds, missing = [], [], []
     for task in tasks:
         target = batch_dir / task['variant'] / task['dataset']
@@ -32,7 +33,7 @@ def summarize(batch_dir):
             continue
         aggregate = aggregate_metrics(results)
         row = dict(variant=task['variant'], dataset=task['dataset'], n=5, **aggregate)
-        if suite == 'redesign':
+        if suite in ('redesign', 'coupled'):
             design = config['redesign']
             row.update(family=design['family'], base=design['base'], training=design['training'])
             if design['base'] == 'private':
@@ -44,6 +45,16 @@ def summarize(batch_dir):
                         raise ValueError(f"Class ordering mismatch in saved P for {task['key']}")
                     deltas.append({key: result[key] - old[key] for key in ('oa', 'aa', 'kappa')})
                 row.update({f'delta_p_{key}': value for key, value in aggregate_metrics(deltas).items()})
+        if suite == 'coupled':
+            probes = [json.loads((target / f"seed_{result['seed']}" / 'diagnostics.json').read_text(encoding='utf-8'))
+                      for result in results]
+            for neighborhood in ('mixed_3x3', 'pure_3x3'):
+                values = [probe[neighborhood] for probe in probes if probe[neighborhood]['n']]
+                row[f'{neighborhood}_seeds'] = len(values)
+                if values:
+                    row[f'{neighborhood}_accuracy_mean'] = sum(v['accuracy'] for v in values) / len(values)
+                    row[f'{neighborhood}_n_min'] = min(v['n'] for v in values)
+                    row[f'{neighborhood}_n_max'] = max(v['n'] for v in values)
         if 'parameters' in results[0]:
             row['parameters'] = results[0]['parameters']
         for index, name in enumerate(results[0]['class_names']):
