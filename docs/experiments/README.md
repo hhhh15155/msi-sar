@@ -22,6 +22,7 @@
 | `scripts/train_eval_{dffnet,m2heat,mft,dcmnet}.py` | 新适配的 HSI–LiDAR 基线，CPU 合成数据验证通过、已按统一协议完成 110 主实验；见各 `baselines/<model>/README.md` |
 | `scripts/train_eval_m2heat_redesign.py` | [M2Heat 小窗口改造](m2heat-redesign.md)，沿用三个现有数据集配置 |
 | `scripts/run_m2heat_ablations.py --suite coupled` | [MSI–SAR 耦合热传导实验](m2heat-coupled.md)，三个数据集、七个变体 |
+| `scripts/train_eval_paired_interaction.py` | [MSI–SAR 配对交互模型](paired-interaction.md)，独立分数、中心化交互及折外监督对照 |
 | `scripts/eval_<model>.py`、`scripts/infer_<model>.py` | 已有 run 的评估与整图推理 |
 | `scripts/experiment_grid.py` | 只打印旧基线网格，不启动训练 |
 | `scripts/main_experiment.py` | **已删除**（原用于 V0–V8 队列） |

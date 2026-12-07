@@ -52,13 +52,14 @@ def forward_batch(model, batch, device, config: dict):
     return logits, targets.to(device)
 
 
-def train_epoch(model, loader, optimizer, device, config: dict) -> float:
+def train_epoch(model, loader, optimizer, device, config: dict,
+                *, criterion=torch.nn.functional.cross_entropy) -> float:
     model.train()
     losses = []
     for batch in loader:
         optimizer.zero_grad()
         logits, targets = forward_batch(model, batch, device, config)
-        loss = torch.nn.functional.cross_entropy(logits, targets)
+        loss = criterion(logits, targets)
         loss.backward()
         optimizer.step()
         losses.append(float(loss.item()))

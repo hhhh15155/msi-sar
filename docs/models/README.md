@@ -6,6 +6,8 @@
 
 引入或修改 baseline 前必读 [模型适配规则](baseline-adaptation.md) 与 [项目 skill](../../.agents/skills/msi-sar-baseline-adaptation/SKILL.md)。
 
+项目模型 `paired_interaction` 采用两路独立编码、训练参考中心化交互和折外类别对监督。[模型实现](../../models/paired_interaction.py) · [实验说明](../experiments/paired-interaction.md)
+
 | 模型标识 | 核心实现／类 | 训练入口 | 模态参数 | patch 与适配要点 | 专用说明 |
 | --- | --- | --- | --- | --- | --- |
 | `dfinet` | [model.py](../../baselines/dfinet/model.py)：`DFINet` | [train.py](../../baselines/dfinet/train.py)；`scripts/train_eval_dfinet.py` | `spectral_channels`、`sar_channels` | 旧集成基线；构造接收 `patch_size`，按现有 YAML 使用 | [README](../../baselines/dfinet/README.md) |
@@ -31,7 +33,7 @@
 ## 来源与工程边界
 
 - 第三方快照位于 `vendor/`（见 [vendor/README.md](../../vendor/README.md)）；公开源码与复用许可证需分别核对，多数未见明确 LICENSE。
-- `models/` 目录当前只保留旧基线共享实现 `frekfuse.py`；`models/__init__.py` 不是统一训练注册器。核实调用链应从具体 `scripts/train_eval_*.py` 到 `baselines/<model>/train.py`，再到实际模型定义。
+- `models/` 包含项目模型 `paired_interaction.py` 与旧基线共享实现 `frekfuse.py`。`models/__init__.py` 仅标识 Python 包，训练调用链从具体 `scripts/train_eval_*.py` 追踪。
 - 新适配基线已通过本地 CPU 合成前向／反向和 checkpoint 检查，并已在 110 按统一协议完成主实验；精度解释须以运行内 `metrics.json` 与协议身份为准。
 - 不做未验证的模块堆叠；新增模型须同步更新本页、`baselines/README.md`、配置与专用 README。
 
