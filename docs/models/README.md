@@ -10,6 +10,8 @@
 
 端到端候选模型采用热传导门控、多阶通道交互和小波早融合三种结构。 [模型实现](../../models/msi_sar_candidates.py) · [架构与对照](../experiments/msi-sar-candidates.md)
 
+空间编码与交互候选采用动态邻域融合、共享令牌和大核编码。 [模型实现](../../models/msi_sar_spatial.py) · [文献与对照](../experiments/msi-sar-spatial.md)
+
 | 模型标识 | 核心实现／类 | 训练入口 | 模态参数 | patch 与适配要点 | 专用说明 |
 | --- | --- | --- | --- | --- | --- |
 | `dfinet` | [model.py](../../baselines/dfinet/model.py)：`DFINet` | [train.py](../../baselines/dfinet/train.py)；`scripts/train_eval_dfinet.py` | `spectral_channels`、`sar_channels` | 旧集成基线；构造接收 `patch_size`，按现有 YAML 使用 | [README](../../baselines/dfinet/README.md) |

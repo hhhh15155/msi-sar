@@ -24,6 +24,7 @@
 | `scripts/run_m2heat_ablations.py --suite coupled` | [MSI–SAR 耦合热传导实验](m2heat-coupled.md)，三个数据集、七个变体 |
 | `scripts/train_eval_paired_interaction.py` | [MSI–SAR 配对交互模型](paired-interaction.md)，独立分数、中心化交互及折外监督对照 |
 | `scripts/train_eval_msi_sar_candidates.py` | [MSI–SAR 端到端候选模型](msi-sar-candidates.md)，热传导门控、多阶通道交互与小波融合及其对照 |
+| `scripts/train_eval_msi_sar_candidates.py --job DATASET:VARIANT` | [MSI–SAR 空间编码与交互候选](msi-sar-spatial.md)，动态邻域融合、共享令牌和大核编码 |
 | `scripts/eval_<model>.py`、`scripts/infer_<model>.py` | 已有 run 的评估与整图推理 |
 | `scripts/experiment_grid.py` | 只打印旧基线网格，不启动训练 |
 | `scripts/main_experiment.py` | **已删除**（原用于 V0–V8 队列） |

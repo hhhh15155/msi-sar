@@ -24,9 +24,11 @@ from baselines.prediction import predict_labeled_samples
 from baselines.protocol import effective_dataset_config, prepare_training_config
 from baselines.split import split_from_config
 from baselines.training import build_optimizer_scheduler, record_protocol, set_seed, train_epoch
-from models.msi_sar_candidates import MSISARCandidate, VARIANTS
+from models.msi_sar_candidates import MSISARCandidate, VARIANTS as BACKBONE_VARIANTS
+from models.msi_sar_spatial import MSISARSpatialCandidate, SPATIAL_VARIANTS
 
 
+VARIANTS = BACKBONE_VARIANTS + SPATIAL_VARIANTS
 MAIN_CONFIGS = {
     "yrd": "configs/m2heat_yrd_fs50.yaml",
     "yrd2509new": "configs/m2heat_yrd2509new_fs50.yaml",
@@ -45,8 +47,10 @@ def _write_json(data, path):
 
 
 def _make_model(config, classes):
-    return MSISARCandidate(config["variant"], config["spectral_channels"], config["sar_channels"],
-                           config["patch_size"], len(classes))
+    variant = config["variant"]
+    model_class = MSISARSpatialCandidate if variant in SPATIAL_VARIANTS else MSISARCandidate
+    return model_class(variant, config["spectral_channels"], config["sar_channels"],
+                       config["patch_size"], len(classes))
 
 
 def _config(dataset, variant):
@@ -55,9 +59,20 @@ def _config(dataset, variant):
     return prepare_training_config({**base, "model": "msi_sar_candidate", "variant": variant})
 
 
+def _reference_path(reference, dataset, seed):
+    if (reference / dataset).is_dir():
+        return reference / dataset / f"seed_{seed}" / "split.npz"
+    group = "grss07_custom" if dataset == "grss07" else "fs50"
+    unified = reference / group / "m2heat" / dataset / "run_001"
+    reference_seeds = load_yaml(unified / "config.yaml")["seeds"]
+    if reference_seeds.count(seed) != 1:
+        raise ValueError(f"Expected a single run for seed {seed} in {unified}")
+    return unified / "splits" / f"run_{reference_seeds.index(seed)}.npz"
+
+
 def _verified_splits(labels, config, reference):
     for seed in config["seeds"]:
-        path = reference / config["dataset"] / f"seed_{seed}" / "split.npz"
+        path = _reference_path(reference, config["dataset"], seed)
         train, test = split_from_config(labels, config, seed)
         with np.load(path) as archived:
             if not np.array_equal(archived["train_gt"], train) or not np.array_equal(archived["test_gt"], test):
@@ -181,7 +196,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job", type=_parse_job, nargs="+", required=True, metavar="DATASET:VARIANT")
     parser.add_argument("--batch-dir", type=Path, required=True)
-    parser.add_argument("--reference-root", type=Path, required=True, help="Saved M2Heat P experiment splits")
+    parser.add_argument("--reference-root", type=Path, required=True,
+                        help="M2Heat P split archive or the runs_fewshot directory")
     parser.add_argument("--check-splits-only", action="store_true")
     args = parser.parse_args()
     if len(set(args.job)) != len(args.job):
