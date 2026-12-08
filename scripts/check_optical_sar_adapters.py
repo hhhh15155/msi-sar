@@ -59,7 +59,12 @@ def check_model(variant, dataset, classes, device):
     restored = OpticalSARBaseline(variant, msi, sar, patch, classes).to(device).eval()
     restored.load_state_dict(torch.load(checkpoint, map_location=device, weights_only=True))
     model.eval()
-    with torch.inference_mode():
+    # Different batch shapes can select different cuDNN TF32 convolution kernels.
+    # Check sample independence in strict FP32 without changing the deployment profile.
+    with torch.inference_mode(), torch.backends.cudnn.flags(
+        enabled=torch.backends.cudnn.enabled, benchmark=torch.backends.cudnn.benchmark,
+        deterministic=torch.backends.cudnn.deterministic, allow_tf32=False,
+    ):
         reference = model(data)
         torch.testing.assert_close(restored(data), reference)
         torch.testing.assert_close(restored(data[1:]), reference[1:], rtol=3e-4, atol=2e-5)
