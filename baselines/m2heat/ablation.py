@@ -88,6 +88,20 @@ class _AblatedCore(_m2heat.M2Heat):
                 block = layer.layers[-1]
                 block['hco'] = LocalHeatCompensation(block['hco'], use_residual=variant == 'private_hco_residual_conv')
 
+    def _stem_features(self, hsi, auxiliary):
+        hsi, hsi_gate = self.stem_hsi(hsi).chunk(2, dim=1)
+        auxiliary, aux_gate = self.stem_aux(auxiliary).chunk(2, dim=1)
+        return hsi, auxiliary, hsi_gate, aux_gate
+
+    def _private_features(self, hsi, auxiliary):
+        return self.hclayer_hsi(hsi, self.fves_hsi), self.hclayer_aux(auxiliary, self.fves_aux)
+
+    def _shared_features(self, hsi_gate, aux_gate):
+        fused = torch.cat((hsi_gate, aux_gate), dim=1)
+        if self.variant != 'wo_shared_hco':
+            fused = self.hclayer_fuse(fused, self.fves_fuse)
+        return self.proj(fused)
+
     def forward(self, hsi, auxiliary):
         if self.variant in _NO_STEMS:
             msi_channels, sar_channels = hsi.shape[1], auxiliary.shape[1]
@@ -96,11 +110,9 @@ class _AblatedCore(_m2heat.M2Heat):
             auxiliary = torch.nn.functional.pad(auxiliary, (0, 0, 0, 0, msi_channels,
                                                              self.feature_width - msi_channels - sar_channels))
         else:
-            hsi, hsi_gate = self.stem_hsi(hsi).chunk(2, dim=1)
-            auxiliary, aux_gate = self.stem_aux(auxiliary).chunk(2, dim=1)
+            hsi, auxiliary, hsi_gate, aux_gate = self._stem_features(hsi, auxiliary)
         if self.variant not in _NO_PRIVATE_HCLAYERS:
-            hsi = self.hclayer_hsi(hsi, self.fves_hsi)
-            auxiliary = self.hclayer_aux(auxiliary, self.fves_aux)
+            hsi, auxiliary = self._private_features(hsi, auxiliary)
         if self.variant == DIFFERENCE_FUSION_VARIANT:
             return self.cls(torch.cat((hsi, auxiliary), dim=1))
         if self.variant in _PRIVATE_ONLY:
@@ -108,13 +120,11 @@ class _AblatedCore(_m2heat.M2Heat):
         if self.variant == 'private_fusion':
             return self.cls(self.cff(hsi, auxiliary) * self.cof1)
 
-        fused = torch.cat((hsi_gate, aux_gate), dim=1)
-        if self.variant != 'wo_shared_hco':
-            fused = self.hclayer_fuse(fused, self.fves_fuse)
+        residual = self._shared_features(hsi_gate, aux_gate)
         if self.variant == 'private_shared':
-            return self.cls((hsi + auxiliary) / 2 + self.proj(fused))
+            return self.cls((hsi + auxiliary) / 2 + residual)
         specific = (hsi + auxiliary) / 2 if self.variant == 'wo_cff' else self.cff(hsi, auxiliary)
-        return self.cls(specific * self.cof1 + self.proj(fused) * self.cof2)
+        return self.cls(specific * self.cof1 + residual * self.cof2)
 
 
 class M2HeatAblation(nn.Module):
@@ -140,10 +150,14 @@ class M2HeatAblation(nn.Module):
             hidden_dim=64, depth=2, fves_init='trunc_normal', fves_std=0.02,
             fves_trainable=True)
 
-    def forward(self, x):
+    def _unpack_patch(self, x):
         x = x.squeeze(dim=1)
         if x.ndim != 4 or x.shape[1] != self.num_channels or x.shape[-2:] != (self.patch_size, self.patch_size):
             raise ValueError(f'Expected [B,1,{self.num_channels},{self.patch_size},{self.patch_size}], got {tuple(x.shape)}')
+        return x
+
+    def forward(self, x):
+        x = self._unpack_patch(x)
         if self.variant == 'linear_base':
             return self.classifier(x.flatten(1))
         probabilities = self.net.model(x[:, :self.spectral_channels], x[:, self.spectral_channels:])

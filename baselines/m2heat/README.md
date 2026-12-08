@@ -4,6 +4,8 @@
 
 [MSI–SAR 耦合热传导实验](../../docs/experiments/m2heat-coupled.md) 在 P 上验证热残差驱动的逐位置交换和中心连通读出，复用相同数据集、划分与训练入口。
 
+[MSI–SAR 残差融合与训练目标](../../docs/experiments/msi-sar-residual.md) 对照共享分支和 SAR 的增益门控，以及基于 P 的难样本损失。
+
 2026-11-06 新增独立[核心模块消融](../../docs/experiments/m2heat-ablation.md)：不改本模型及原训练入口，Full复用已有结果，只新增三个变体。
 
 > **2026-10-31 当前流程**：所有后续运行统一使用 MGHOFNet 训练协议 `mghofnet-v1`，公共实现为 `baselines/{protocol,data,training,prediction}.py`；优化、补零、增强和随机性设置以[当前实验协议](../../docs/experiments/README.md)为准。已完成实验仍属于各自保存的旧配置，本文此前的验证/运行记录不能视为新协议精度。此次只改代码，不启动正式实验；历史重评估按原填充处理。

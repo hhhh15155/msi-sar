@@ -53,13 +53,16 @@ def forward_batch(model, batch, device, config: dict):
 
 
 def train_epoch(model, loader, optimizer, device, config: dict,
-                *, criterion=torch.nn.functional.cross_entropy) -> float:
+                *, criterion=torch.nn.functional.cross_entropy, batch_loss=None) -> float:
     model.train()
     losses = []
     for batch in loader:
         optimizer.zero_grad()
-        logits, targets = forward_batch(model, batch, device, config)
-        loss = criterion(logits, targets)
+        if batch_loss is None:
+            logits, targets = forward_batch(model, batch, device, config)
+            loss = criterion(logits, targets)
+        else:
+            loss = batch_loss(*(item.to(device) for item in batch))
         loss.backward()
         optimizer.step()
         losses.append(float(loss.item()))
@@ -84,4 +87,6 @@ def record_protocol(config: dict, dataset_config: dict, run_dir: Path) -> None:
               'checkpoint': 'final epoch', 'precision': 'FP32',
               'python': sys.version, 'python_executable': sys.executable, 'platform': platform.platform(),
               'torch': torch.__version__, 'numpy': np.__version__}
+    if 'objective' in config:
+        record['objective'] = config['objective']
     (run_dir / 'training_protocol.json').write_text(json.dumps(record, indent=2), encoding='utf-8')
