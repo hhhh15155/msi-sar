@@ -17,6 +17,7 @@ M2Heat 小窗口改造使用 `train_eval_m2heat_redesign.py`、`check_m2heat_red
 | `generate_grss07_configs.py`、`generate_msfmamba_configs.py` | 生成旧基线配置网格 |
 | `analyze_fewshot_results.py` | 汇总 `runs_fewshot/` 下旧基线结果 |
 | `performance_analysis.py`、`dump_all_metrics.py` | 结果分析辅助 |
+| `train_eval_msi_sar_candidates.py --job DATASET:VARIANT`、`check_optical_sar_adapters.py`、`eval_optical_sar.py` | 光学–SAR 论文适配的训练、合成检查、测试重评估与分模式出图。 [运行说明](../baselines/optical_sar/README.md#运行和核查) |
 
 当前基线入口对应关系：
 

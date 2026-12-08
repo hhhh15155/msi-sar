@@ -15,6 +15,7 @@
 | `m2heat/` | M2Heat（TCSVT 2026） | [vendor/M2Heat-original](../vendor/M2Heat-original) | **CPU 合成数据验证通过、未完成正式实验**（无精度结果） | `scripts/train_eval_m2heat.py`；`configs/m2heat_*.yaml` |
 | `mft/` | MFT（TGRS 2023） | [vendor/MFT-original](../vendor/MFT-original) | **CPU 合成数据验证通过、未完成正式实验**（无精度结果） | `scripts/train_eval_mft.py`；`configs/mft_*.yaml` |
 | `dcmnet/` | DCMNet（TGRS 2025，动态跨模态特征交互） | [vendor/DCMNet-original](../vendor/DCMNet-original) | **适配完成、合成数据验证通过、未完成正式实验** | `scripts/train_eval_dcmnet.py`；`configs/dcmnet_*.yaml` |
+| [`optical_sar/`](optical_sar/README.md) | Vulli 可靠性融合、DCIFNet、MM-OVSeg DEF、AFDINet、PICNet | [论文、提交和许可](optical_sar/README.md#论文和代码来源) | 中心像元分类适配 | `scripts/train_eval_msi_sar_candidates.py --job DATASET:VARIANT`；`configs/optical_sar_*.yaml` |
 
 ## 共享实现
 

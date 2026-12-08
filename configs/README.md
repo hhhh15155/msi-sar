@@ -19,6 +19,7 @@ M2Heat三组核心消融：`m2heat_ablation/*.yaml`（3变体×3数据集）；[
 | `configs/mghofnet_*.yaml` | MGHOFNet 旧基线（few-shot 网格） | 同上 |
 | `configs/msfmamba_*.yaml` | MSFMamba 旧基线（few-shot 网格） | 同上 |
 | `configs/softformer_*.yaml` | SoftFormer 旧基线（few-shot 网格） | 同上 |
+| `configs/optical_sar_{yrd_fs50,yrd2509new_fs50,grss07_custom}.yaml` | 五项光学–SAR 论文适配共用三组数据配置 | [入口和模型标识](../baselines/optical_sar/README.md) |
 
 旧基线配置每套 22 份，覆盖 `fs5…fs200` 的 few-shot 样本量网格，属于历史实验与辅助对照。
 

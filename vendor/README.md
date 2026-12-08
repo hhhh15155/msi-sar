@@ -30,3 +30,5 @@
 `GFSFN-original/`：作者 [Zzp-12/GFSFN](https://github.com/Zzp-12/GFSFN)，commit `065cb808870515b70c4980642895fa45da63a1af`；保存原始README及Python源码，SHA256见目录内 `SOURCE.json`。该提交未见明确仓库许可证，公开可读不代表任意复用许可。项目适配见 [GFSFN](../baselines/gfsfn/README.md)。
 
 `S2ATNet-original/`：作者RSIP-NJUPT/S2ATNet，commit `020d738807e67812c5deea4e819d327c08c7993d`；保留原始Python和README及文件SHA256，未见明确代码许可证。适配见 [S²ATNet](../baselines/s2atnet/README.md)。
+
+光学–SAR 适配快照 `VulliReliability-original/` 保存 MIT 许可证及 notebook 模型代码摘录。`DCIFNet-original/` 保存带 Apache-2.0 声明的两个核心文件，适用版本许可证全文见 [Apache-2.0](AFDINet-original/LICENSE)。`AFDINet-original/` 保存 Apache-2.0 许可证、第三方声明及两个核心文件。作者提交和项目适配见 [光学–SAR 适配说明](../baselines/optical_sar/README.md#论文和代码来源)。

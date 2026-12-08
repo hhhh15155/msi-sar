@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
+import socket
 import sys
 import traceback
 
@@ -20,6 +22,7 @@ from baselines.io import load_yaml, resolve_path, save_json, save_yaml
 from baselines.map_selection import select_map_run
 from baselines.m2heat.infer import save_label_outputs
 from baselines.m2heat.metrics import aggregate_metrics, classification_metrics
+from baselines.optical_sar import OPTICAL_SAR_VARIANTS
 from baselines.prediction import predict_labeled_samples
 from baselines.protocol import effective_dataset_config, prepare_training_config
 from baselines.split import split_from_config
@@ -28,7 +31,7 @@ from models.msi_sar_candidates import MSISARCandidate, VARIANTS as BACKBONE_VARI
 from models.msi_sar_spatial import MSISARSpatialCandidate, SPATIAL_VARIANTS
 
 
-VARIANTS = BACKBONE_VARIANTS + SPATIAL_VARIANTS
+VARIANTS = BACKBONE_VARIANTS + SPATIAL_VARIANTS + OPTICAL_SAR_VARIANTS
 MAIN_CONFIGS = {
     "yrd": "configs/m2heat_yrd_fs50.yaml",
     "yrd2509new": "configs/m2heat_yrd2509new_fs50.yaml",
@@ -48,15 +51,24 @@ def _write_json(data, path):
 
 def _make_model(config, classes):
     variant = config["variant"]
+    if variant in OPTICAL_SAR_VARIANTS:
+        from baselines.optical_sar.model import OpticalSARBaseline
+
+        return OpticalSARBaseline(variant, config["spectral_channels"], config["sar_channels"],
+                                  config["patch_size"], len(classes))
     model_class = MSISARSpatialCandidate if variant in SPATIAL_VARIANTS else MSISARCandidate
     return model_class(variant, config["spectral_channels"], config["sar_channels"],
                        config["patch_size"], len(classes))
 
 
 def _config(dataset, variant):
-    base = load_yaml(resolve_path(MAIN_CONFIGS[dataset]))
+    path = MAIN_CONFIGS[dataset]
+    if variant in OPTICAL_SAR_VARIANTS:
+        path = path.replace("m2heat_", "optical_sar_", 1)
+    base = load_yaml(resolve_path(path))
     base.pop("output_root", None)
-    return prepare_training_config({**base, "model": "msi_sar_candidate", "variant": variant})
+    family = "optical_sar" if variant in OPTICAL_SAR_VARIANTS else "msi_sar_candidate"
+    return prepare_training_config({**base, "model": family, "variant": variant})
 
 
 def _reference_path(reference, dataset, seed):
@@ -142,6 +154,8 @@ def _run_variant(config, dataset_config, image, labels, classes, directory, refe
         save_yaml(config, config_path)
         record_protocol(config, dataset_config, directory)
         save_json({"reference_splits": str(reference), "initialization": "from scratch",
+                   "host": socket.gethostname(), "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
+                   "cuda_runtime": torch.version.cuda, "cudnn": torch.backends.cudnn.version(),
                    "device": torch.cuda.get_device_name(device) if device.type == "cuda" else str(device)},
                   directory / "run_info.json")
 
