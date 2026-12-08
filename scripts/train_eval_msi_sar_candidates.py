@@ -28,11 +28,13 @@ from baselines.protocol import effective_dataset_config, prepare_training_config
 from baselines.split import split_from_config
 from baselines.training import build_optimizer_scheduler, record_protocol, set_seed, train_epoch
 from models.msi_sar_candidates import MSISARCandidate, VARIANTS as BACKBONE_VARIANTS
+from models.msi_sar_representation import MSISARRepresentationCandidate, REPRESENTATION_VARIANTS, representation_recipe
 from models.msi_sar_residual import MSISARResidualCandidate, RESIDUAL_VARIANTS, residual_recipe
 from models.msi_sar_spatial import MSISARSpatialCandidate, SPATIAL_VARIANTS
 
 
-VARIANTS = BACKBONE_VARIANTS + SPATIAL_VARIANTS + OPTICAL_SAR_VARIANTS + RESIDUAL_VARIANTS
+CUSTOM_OBJECTIVE_VARIANTS = RESIDUAL_VARIANTS + REPRESENTATION_VARIANTS
+VARIANTS = BACKBONE_VARIANTS + SPATIAL_VARIANTS + OPTICAL_SAR_VARIANTS + CUSTOM_OBJECTIVE_VARIANTS
 MAIN_CONFIGS = {
     "yrd": "configs/m2heat_yrd_fs50.yaml",
     "yrd2509new": "configs/m2heat_yrd2509new_fs50.yaml",
@@ -59,6 +61,8 @@ def _make_model(config, classes):
                                   config["patch_size"], len(classes))
     if variant in RESIDUAL_VARIANTS:
         model_class = MSISARResidualCandidate
+    elif variant in REPRESENTATION_VARIANTS:
+        model_class = MSISARRepresentationCandidate
     elif variant in SPATIAL_VARIANTS:
         model_class = MSISARSpatialCandidate
     else:
@@ -77,6 +81,9 @@ def _config(dataset, variant):
     if variant in RESIDUAL_VARIANTS:
         family = "m2heat_residual"
         base.update(residual_recipe(variant))
+    elif variant in REPRESENTATION_VARIANTS:
+        family = "m2heat_representation"
+        base.update(representation_recipe(variant))
     return prepare_training_config({**base, "model": family, "variant": variant})
 
 
@@ -117,7 +124,7 @@ def _fit_seed(config, image, train, test, classes, index, seed, attempt, device)
     optimizer, scheduler = build_optimizer_scheduler(model, config)
     description = f"dataset={config['dataset']} variant={config['variant']} seed={seed}"
     epochs = config["epochs"]
-    batch_loss = model.batch_objective if config["variant"] in RESIDUAL_VARIANTS else None
+    batch_loss = model.batch_objective if config["variant"] in CUSTOM_OBJECTIVE_VARIANTS else None
     for epoch in range(1, epochs + 1):
         loss = train_epoch(model, loader, optimizer, device, config, batch_loss=batch_loss)
         scheduler.step()

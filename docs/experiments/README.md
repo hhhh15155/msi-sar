@@ -27,6 +27,7 @@
 | `scripts/train_eval_msi_sar_candidates.py --job DATASET:VARIANT` | [MSI–SAR 空间编码与交互候选](msi-sar-spatial.md)，动态邻域融合、共享令牌和大核编码 |
 | `scripts/train_eval_msi_sar_candidates.py --job DATASET:VARIANT` | [五项光学–SAR 论文机制的中心像元适配](../../baselines/optical_sar/README.md)，使用三组主实验和五种子 |
 | `scripts/train_eval_msi_sar_candidates.py --job DATASET:VARIANT` | [MSI–SAR 残差融合与训练目标](msi-sar-residual.md)，M2Heat P 的 11 个融合及损失对照 |
+| `scripts/train_eval_msi_sar_candidates.py --job DATASET:VARIANT` | [MSI–SAR 共同特征、条件残差与对比学习](msi-sar-representation.md)，三组匹配对照 |
 | `scripts/eval_<model>.py`、`scripts/infer_<model>.py` | 已有 run 的评估与整图推理 |
 | `scripts/experiment_grid.py` | 只打印旧基线网格，不启动训练 |
 | `scripts/main_experiment.py` | **已删除**（原用于 V0–V8 队列） |
