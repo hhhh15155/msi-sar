@@ -27,3 +27,12 @@
 ## 组合验证：`shared_global_intra_contrast`（2026-12-09）
 
 在 `shared_global`（$F=B+gR$，$g=\sigma(\theta)$，主损失 $\mathrm{CE}(F)+0.25\,\mathrm{CE}(B)$）的训练目标上叠加 `private_intra_contrast` 的模态内监督对比损失（32 维无偏置线性投影、温度 0.2、权重 0.1，作用于专属分支 $M,S$ 的全局均值特征），推理阶段结构与 `shared_global` 完全一致。三组主实验与 5 个既定种子沿用同一协议与归档划分校验，110 负责 `grss07`，116（GPU 1）负责 `yrd2509new` 与 `yrd`。
+
+## 完整架构损失对照：`full_intra_contrast` 与 `full_anchor_intra_contrast`（2026-12-09）
+
+完整保留三支路扩散编码、2D-FFT 跨频融合与双路径加权融合（`M2Heat Full` 结构），测试两项仅训练期生效的损失改进（推理结构与完整模型一致）：
+
+- `full_intra_contrast`：使用 Softmax 前 logits 计算主交叉熵 $\mathrm{CE}(F)$，并在融合前专属分支 $M, S$ 上叠加模态内监督对比损失（32 维投影、温度 0.2、权重 0.1）。
+- `full_anchor_intra_contrast`：在 `full_intra_contrast` 上进一步对融合前对称均值 $B=(M+S)/2$ 叠加共享分类头与 BN 统计的保底辅助交叉熵（权重 0.25）。
+
+三组主实验与 5 个既定种子沿用同一协议与归档划分校验，110 负责 `grss07`，116（GPU 1）负责 `yrd2509new` 与 `yrd`。

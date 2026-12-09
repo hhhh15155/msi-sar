@@ -3,6 +3,7 @@ import unittest
 import torch
 
 from baselines.m2heat.ablation import M2HeatAblation
+from baselines.m2heat.model import M2Heat
 from baselines.protocol import prepare_training_config
 from baselines.training import build_optimizer_scheduler, train_epoch
 from models.msi_sar_residual import MSISARResidualCandidate, RESIDUAL_VARIANTS, residual_recipe
@@ -84,6 +85,28 @@ class ResidualVariantsTest(unittest.TestCase):
                 self.assertGreater(model.contrast_projection.weight.grad.abs().sum().item(), 0)
                 self.assertIsNotNone(model.gate_bias.grad)
                 self.assertTrue(model.gate_bias.grad.isfinite())
+
+    def test_full_loss_variants_match_m2heat_full_init_and_backprop(self):
+        for variant in ("full_intra_contrast", "full_anchor_intra_contrast"):
+            for msi, sar, patch, classes in ((10, 4, 11, 8), (6, 1, 9, 5)):
+                with self.subTest(variant=variant, msi=msi, sar=sar):
+                    inputs = torch.rand(4, 1, msi + sar, patch, patch, requires_grad=True)
+                    targets = torch.tensor([0, 0, 1, 1])
+                    torch.manual_seed(31)
+                    ref = M2Heat(classes, patch, msi, sar).eval()
+                    rng = torch.get_rng_state()
+                    torch.manual_seed(31)
+                    model = MSISARResidualCandidate(variant, msi, sar, patch, classes).eval()
+                    torch.testing.assert_close(torch.get_rng_state(), rng)
+                    with torch.no_grad():
+                        torch.testing.assert_close(model(inputs).log_softmax(1), ref(inputs))
+                    loss = model.train().batch_objective(inputs, targets)
+                    self.assertTrue(loss.isfinite())
+                    loss.backward()
+                    self.assertGreater(model.contrast_projection.weight.grad.abs().sum().item(), 0)
+                    self.assertGreater(model.net.model.cff.post.weight.grad.abs().sum().item(), 0)
+                    self.assertTrue(model.net.model.cof1.grad.isfinite().all())
+                    self.assertTrue(model.net.model.cof2.grad.isfinite().all())
 
 
 if __name__ == "__main__":
