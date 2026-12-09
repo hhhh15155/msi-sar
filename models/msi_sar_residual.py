@@ -8,6 +8,12 @@ from torch import nn
 from torch.nn import functional as F
 
 from baselines.m2heat.ablation import M2HeatAblation
+from models.msi_sar_representation import (
+    _AUX_WEIGHT as _CONTRAST_WEIGHT,
+    _EMBEDDING_WIDTH as _CONTRAST_EMBEDDING_WIDTH,
+    _TEMPERATURE as _CONTRAST_TEMPERATURE,
+    _supervised_contrast,
+)
 
 
 @dataclass(frozen=True)
@@ -20,6 +26,7 @@ class _Design:
 _DESIGNS = {
     "shared_fixed": _Design("joint", "fixed"),
     "shared_global": _Design("joint", "global"),
+    "shared_global_intra_contrast": _Design("joint", "global", "intra_contrast"),
     "shared_patch": _Design("joint", "patch"),
     "shared_group": _Design("joint", "group"),
     "shared_gain": _Design("joint", "patch", "gain"),
@@ -52,6 +59,11 @@ def residual_recipe(variant: str) -> dict:
         "guard": {"guard_weight": _GUARD_WEIGHT},
         "hard_pair": {"margin_weight": _HARD_PAIR_WEIGHT, "cosine_margin": _HARD_PAIR_MARGIN},
         "focal": {"gamma": _FOCAL_GAMMA},
+        "intra_contrast": {
+            "contrast_weight": _CONTRAST_WEIGHT,
+            "temperature": _CONTRAST_TEMPERATURE,
+            "contrastive_projection_width": _CONTRAST_EMBEDDING_WIDTH,
+        },
     }.get(design.objective, {}))
     fusion = {"residual": design.residual, "gate": design.gate}
     if design.gate == "group":
@@ -71,6 +83,10 @@ class MSISARResidualCandidate(M2HeatAblation):
         width = self.net.model.feature_width
         if design.gate == "global":
             self.gate_bias = nn.Parameter(torch.zeros(()))
+        if design.objective == "intra_contrast":
+            # Keep the base encoder initialization and batch order aligned with shared_global.
+            with torch.random.fork_rng(devices=[]):
+                self.contrast_projection = nn.Linear(width, _CONTRAST_EMBEDDING_WIDTH, bias=False)
         if design.gate in ("patch", "group"):
             gates = _GATE_GROUPS if design.gate == "group" else 1
             # Adding the gate should preserve the seeded encoder and shuffled batch order.
@@ -80,7 +96,7 @@ class MSISARResidualCandidate(M2HeatAblation):
                 nn.init.zeros_(self.gate[-1].weight)
                 nn.init.zeros_(self.gate[-1].bias)
 
-    def _features(self, patches):
+    def _branch_features(self, patches):
         patches = self._unpack_patch(patches)
         core = self.net.model
         msi, sar, msi_joint, sar_joint = core._stem_features(
@@ -88,15 +104,19 @@ class MSISARResidualCandidate(M2HeatAblation):
         msi, sar = core._private_features(msi, sar)
         base = (msi + sar) * 0.5
         if self.design.residual == "none":
-            return base, None
+            return msi, sar, base, None
         if self.design.residual == "sar":
-            return base, sar
+            return msi, sar, base, sar
         residual = core._shared_features(msi_joint, sar_joint)
         if self.design.residual == "orthogonal_joint":
             axes = (-3, -2, -1)
             cross = (base * residual).sum(axes, keepdim=True)
             energy = base.square().sum(axes, keepdim=True).clamp_min(1e-8)
             residual = residual - (cross / energy) * base
+        return msi, sar, base, residual
+
+    def _features(self, patches):
+        _, _, base, residual = self._branch_features(patches)
         return base, residual
 
     def _gate_logits(self, base, residual):
@@ -143,7 +163,7 @@ class MSISARResidualCandidate(M2HeatAblation):
 
     def batch_objective(self, patches, targets):
         """Compute the configured training loss on the registered, labeled patch."""
-        base, residual = self._features(patches)
+        msi, sar, base, residual = self._branch_features(patches)
         if residual is None:
             return self._private_objective(base, targets)
 
@@ -170,4 +190,10 @@ class MSISARResidualCandidate(M2HeatAblation):
             base_score = base_logits.detach().softmax(1).gather(1, label_index)
             fused_score = fused_logits.softmax(1).gather(1, label_index)
             loss = loss + _GUARD_WEIGHT * F.relu(base_score - fused_score).mean()
+        if self.design.objective == "intra_contrast":
+            msi_emb = F.normalize(self.contrast_projection(msi.mean((-2, -1))), dim=1)
+            sar_emb = F.normalize(self.contrast_projection(sar.mean((-2, -1))), dim=1)
+            contrast = (_supervised_contrast(msi_emb, msi_emb, targets)
+                        + _supervised_contrast(sar_emb, sar_emb, targets)) * 0.5
+            loss = loss + _CONTRAST_WEIGHT * contrast
         return loss

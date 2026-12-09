@@ -64,6 +64,27 @@ class ResidualVariantsTest(unittest.TestCase):
         self.assertEqual(count.item(), 1)
         self.assertTrue((model.gate[-1].weight != 0).any())
 
+    def test_shared_global_intra_contrast_matches_shared_global_init_and_backprops(self):
+        for msi, sar, patch, classes in ((10, 4, 11, 8), (6, 1, 9, 5)):
+            with self.subTest(msi=msi, sar=sar):
+                inputs = torch.rand(4, 1, msi + sar, patch, patch, requires_grad=True)
+                targets = torch.tensor([0, 0, 1, 1])
+                torch.manual_seed(29)
+                ref = MSISARResidualCandidate("shared_global", msi, sar, patch, classes).eval()
+                rng = torch.get_rng_state()
+                torch.manual_seed(29)
+                model = MSISARResidualCandidate("shared_global_intra_contrast", msi, sar, patch, classes).eval()
+                torch.testing.assert_close(torch.get_rng_state(), rng)
+                with torch.no_grad():
+                    torch.testing.assert_close(model(inputs), ref(inputs))
+                loss = model.train().batch_objective(inputs, targets)
+                self.assertTrue(loss.isfinite())
+                loss.backward()
+                self.assertIsNotNone(model.contrast_projection.weight.grad)
+                self.assertGreater(model.contrast_projection.weight.grad.abs().sum().item(), 0)
+                self.assertIsNotNone(model.gate_bias.grad)
+                self.assertTrue(model.gate_bias.grad.isfinite())
+
 
 if __name__ == "__main__":
     unittest.main()

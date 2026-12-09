@@ -23,3 +23,7 @@
 11 个方案各跑 YRD、YRD2509NEW、GRSS07 和 5 个既定种子，共 33 组、165 次训练。沿用三份 M2Heat 主实验配置的划分、增强、patch 11、200 epochs、FP32、AdamW 和余弦衰减。每次从随机初始化开始，和已有归档逐种子核对训练及测试掩码。P、P＋共享和 `heat_gate` 引用各自的历史记录。门控组额外训练了基础路径，门控损失的效果优先用表中的匹配对照检验。
 
 使用 [候选模型入口](../../scripts/train_eval_msi_sar_candidates.py) 的 `--job DATASET:VARIANT`、`--batch-dir` 和 `--reference-root` 参数。`--check-splits-only` 验证数据和划分。有效配置记录目标函数和系数。各组保存所有种子的最终 checkpoint、测试 OA、AA、Kappa、混淆矩阵与汇总结果，再按最高测试 OA 的种子生成标注分类图。
+
+## 组合验证：`shared_global_intra_contrast`（2026-12-09）
+
+在 `shared_global`（$F=B+gR$，$g=\sigma(\theta)$，主损失 $\mathrm{CE}(F)+0.25\,\mathrm{CE}(B)$）的训练目标上叠加 `private_intra_contrast` 的模态内监督对比损失（32 维无偏置线性投影、温度 0.2、权重 0.1，作用于专属分支 $M,S$ 的全局均值特征），推理阶段结构与 `shared_global` 完全一致。三组主实验与 5 个既定种子沿用同一协议与归档划分校验，110 负责 `grss07`，116（GPU 1）负责 `yrd2509new` 与 `yrd`。
