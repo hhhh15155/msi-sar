@@ -36,14 +36,11 @@ GRSS07 的配置显示名及原项目说明对应 Landsat 1994 与 ERS 1994-10-0
 | YRD2509NEW | Artificial facilities；Tamarix chinensis；River water；Suaeda salsa；Pond water；Phragmites communis；Bare soil；Natural willow forest；Tidal flat |
 | GRSS07 | City Center；Residential Areas；Sparse Buildings；Water；Vegetation |
 
-## 已保留的其他数据配置
+## 已归档的历史数据配置
 
-| 配置 | 通道／类别 | 用途与边界 |
-| --- | --- | --- |
-| [yrd2509_landuse.yaml](../../configs/datasets/yrd2509_landuse.yaml) | 12／15 | 数据构建／历史 land-use 版本，不在当前默认三数据集网格中 |
-| [yrd2509_landuse_9c.yaml](../../configs/datasets/yrd2509_landuse_9c.yaml) | 12／9 | 九类映射版本，不等于 `yrd2509new` |
+- `configs/datasets/archive/yrd2509_landuse.yaml`（12 通道／15 类）与 `configs/datasets/archive/yrd2509_landuse_9c.yaml`（12 通道／9 类）已于 2026-12-11 归档，不属于现役三数据集。
 
-本次不改变这些配置或重建数据。目录里存在同名数据文件也不代表其来源和版本已经核实。
+`configs/datasets/` 一级目录严格只保留 `yrd.yaml`、`yrd2509new.yaml`、`grss07.yaml` 三份现役配置；本地 `data/` 中的原始 `.mat` 与标注文件原样保留、不纳入 Git。
 
 ## 文件格式与输入
 

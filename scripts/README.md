@@ -1,59 +1,23 @@
 # 脚本目录索引
 
-M2Heat独立消融入口：`train_eval_m2heat_ablation.py`；批量队列 `run_m2heat_ablations.py`；合成检查 `check_m2heat_ablations.py`；汇总 `summarize_m2heat_ablations.py`。命令见[消融说明](../docs/experiments/m2heat-ablation.md)，原训练入口不变。
+遵循 [AGENTS.md 第 0 节](../AGENTS.md#0-仓库结构化治理原则所有-agent-必须遵守)：本目录一级目录**严格只保留现役 8 个模型的三件套 CLI 与 4 个核心工具脚本**，历史建库、分析与旧网格脚本统一归档在 `scripts/archive/`。
 
-M2Heat 小窗口改造使用 `train_eval_m2heat_redesign.py`、`check_m2heat_redesign.py` 和批量入口的 `--suite redesign`。变体、对照与运行命令见 [改造实验](../docs/experiments/m2heat-redesign.md)。
+## 现役脚本（28 个 `.py`）
 
-2026-10-23 删除旧 V0–V8 后，本目录中与 V 线相关的入口已删除：`main_experiment.py`、`generate_main_configs.py`、`generate_paper_candidate_configs.py`、`generate_v6_ablation_configs.py`、`generate_yrd_rerun_configs.py`、`promote_yrd_results.py`、`generate_fuzzy_transformer_configs.py`、`train/eval/infer_fuzzy_transformer.py` 等。2026-11-02 按用户要求删除 HSLiNets 的三个入口 `train_eval_hslinets.py`、`eval_hslinets.py`、`infer_hslinets.py`。
+| 脚本 | 数量 | 用途 |
+| --- | :-: | --- |
+| `{train_eval,eval,infer}_hdnrnet.py` | 3 | **自研主模型 HDNRNet** 训练（支持 `--fusion-mode spatial|global|mean`）、测试重评估与分模式出图 |
+| `{train_eval,eval,infer}_{dfinet,softformer,ncglf2,dcmnet,s2atnet,msfmamba,thsgr}.py` | 21 | **7 个现役 2024–2026 对比基线**的统一训练、测试重评估与分模式出图 |
+| `check_training_protocol.py` | 1 | 只读审计现役 8 模型与 24 份配置的 `mghofnet-v1` 协议一致性 |
+| `check_dataset.py` | 1 | 只读检查共享数据集配置与 `.mat` 结构 |
+| `prepare_grss07.py` | 1 | GRSS07 标准 `.mat` 转换工具（带对应单元测试） |
+| `run_unified_baselines.py` | 1 | 现役 7 基线 × 3 数据集（21 项）队列调度器（仅在明确授权时使用） |
 
-## 当前入口
+## 归档目录（`scripts/archive/`）
 
-| 脚本 | 用途 |
-| --- | --- |
-| `train_eval_<model>.py` | 单基线训练 + 测试指标 + 标签图（当前推荐入口） |
-| `eval_<model>.py` | 加载已完成 run，仅在保存的测试划分上重评估 |
-| `infer_<model>.py` | 默认仅标注位置出图；显式 `--mode full` 才做全图 |
-| `experiment_grid.py` | 只打印旧基线实验网格，不启动训练 |
-| `generate_grss07_configs.py`、`generate_msfmamba_configs.py` | 生成旧基线配置网格 |
-| `analyze_fewshot_results.py` | 汇总 `runs_fewshot/` 下旧基线结果 |
-| `performance_analysis.py`、`dump_all_metrics.py` | 结果分析辅助 |
-| `train_eval_msi_sar_candidates.py --job DATASET:VARIANT`、`check_optical_sar_adapters.py`、`eval_optical_sar.py` | 光学–SAR 论文适配的训练、合成检查、测试重评估与分模式出图。 [运行说明](../baselines/optical_sar/README.md#运行和核查) |
+- `scripts/archive/{train_eval,eval,infer}_{mghofnet,mft,dffnet,gfsfn}.py`（12 个）：已归档基线入口；
+- `scripts/archive/data_build/`（8 个）：`yrd2509new` 历史建库与标签构建脚本；
+- `scripts/archive/analysis/`（8 个）：历史特征分析与 few-shot 指标汇总脚本；
+- `scripts/archive/fewshot_grid/`（7 个）：旧多 shot 网格生成器与历史 bash 调度脚本。
 
-当前基线入口对应关系：
-
-- 旧集成基线：`dfinet`、`frekfuse`、`mghofnet`、`msfmamba`、`softformer`；
-- 新适配基线（CPU 合成数据验证通过、已按统一协议完成 110 主实验）：`dffnet`、`m2heat`、`mft`、`dcmnet`；
-- 新基线配置：`configs/{dffnet,m2heat,mft,dcmnet}_*.yaml`。
-
-新基线 `train_eval_*` 训练后仅生成标注样本图，不自动跑全图。例如 `python scripts/infer_mft.py --run <run目录>` 默认选择测试 OA 最高的运行推理全部标注位置；用户需要全图时再运行同一入口并加 `--mode full`。出图不重新计分。2026-10-31 起全部 12 个模型采用相同 CLI：`eval_*` 仅重评估测试划分，`infer_*` 默认 labeled，显式 `--mode full` 才做全图。
-
-THSGR 入口：`train_eval_thsgr.py --config configs/thsgr_<setting>.yaml`；`eval_thsgr.py --run <run目录>`；`infer_thsgr.py --run <run目录>`（默认 labeled）。详见 [THSGR](../baselines/thsgr/README.md)。
-
-## 数据准备（按需运行，不属于训练入口）
-
-
-
-`check_dataset.py`、`prepare_grss07.py`、`build_yrd2509new*.py`、`expand_yrd2509new*.py`、`refine_yrd2509new_labels.py`、`rewrite_yrd2509new_mat_compat.py`、`upgrade_yrd2509new_sar14.py`、`align_yrd2509new_class_names.py`。
-
-## 分析／一次性脚本
-
-`analyze_*.py`、`feature_analysis*.py` 等用于当时分析，不是可复现实验入口。若确认无文档引用，可统一归档到 `scripts/archive/`。
-
-## 约定
-
-- 训练必须带配置快照、种子、划分与输出目录记录；
-- 不新增与 `train_eval_*` 职责重复的入口；
-- 一次性脚本如果仍被文档引用，移动前先更新链接；
-- 没有用户明确授权不启动训练或推理。
-
-GFSFN 入口：`train_eval_gfsfn.py --config configs/gfsfn_<setting>.yaml`；`eval_gfsfn.py --run <run目录>`（仅测试）；`infer_gfsfn.py --run <run目录>`（默认全部标注位置，显式 `--mode full` 才推理全图）。见 [GFSFN](../baselines/gfsfn/README.md)。
-
-S²ATNet：`train_eval_s2atnet.py --config configs/s2atnet_<setting>.yaml`；`eval_s2atnet.py --run <run目录>`仅测试；`infer_s2atnet.py --run <run目录>`默认标注样本图，显式 `--mode full` 才做全图。见 [模型说明](../baselines/s2atnet/README.md)。
-
-`check_training_protocol.py`：不加载模型、不启动实验，核查全部模型配置及训练调用链遵守 MGHOFNet 统一协议。
-
-## 2026-11-01 统一协议后台队列
-
-`run_unified_baselines.py` 只包含 12 模型 × 3 数据集的 36 项主实验（2026-11-02 删除 HSLiNets 后由 39 项减为 36 项，其中 36 项已按统一协议在 110 完成），适用于本次已明确授权的覆盖重跑。必须指定 `--expected-head`、通过的GPU合成检查 `--memory-profile` 和队列目录；覆盖已有结果另需显式 `--replace-existing`。最多3并发，按显存预留和当前外部占用准入；失败不重试，保存PID、任务日志、replacement_manifest和queue_status。
-
-已删除重复 `train_{dfinet,frekfuse,mghofnet,msfmamba,softformer}.py` 与默认批量全shot的 `train_eval_yrd2509new_fewshot.py`。单项实验统一使用 `train_eval_<model>.py`，不会再维护另一套入口。只打印网格的 `experiment_grid.py` 保留，不负责训练。
+详见 [2026-12-11 归档记录](../docs/archive/2026-12-11-archived-baselines.md)。没有用户明确授权不得启动训练或全图推理。

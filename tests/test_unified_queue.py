@@ -10,8 +10,8 @@ class UnifiedQueueTests(unittest.TestCase):
     def test_plan_is_exactly_the_authorized_main_experiments(self):
         from scripts.run_unified_baselines import make_tasks
         tasks = make_tasks()
-        self.assertEqual(len(tasks), 36)  # 12 models x 3 datasets after HSLiNets removal
-        self.assertEqual(len({t['key'] for t in tasks}), 36)
+        self.assertEqual(len(tasks), 21)  # 7 active 2024-2026 baselines x 3 datasets
+        self.assertEqual(len({t['key'] for t in tasks}), 21)
         for task in tasks:
             self.assertTrue(task['target'].endswith('/run_001'))
             self.assertNotIn('_fs10', task['config'])
@@ -21,20 +21,20 @@ class UnifiedQueueTests(unittest.TestCase):
         from scripts.run_unified_baselines import fingerprint, replace_target
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            target = root / 'runs_fewshot/fs50/mft/yrd/run_001'
+            target = root / 'runs_fewshot/fs50/ncglf2/yrd/run_001'
             target.mkdir(parents=True)
             (target / 'metrics.json').write_text('old')
             expected = fingerprint(target)
             (target / 'metrics.json').write_text('changed')
             with self.assertRaises(RuntimeError):
-                replace_target(root, 'runs_fewshot/fs50/mft/yrd/run_001', expected, True)
+                replace_target(root, 'runs_fewshot/fs50/ncglf2/yrd/run_001', expected, True)
             self.assertTrue(target.is_dir())
 
     def test_replacement_requires_flag_and_exact_whitelisted_path(self):
         from scripts.run_unified_baselines import fingerprint, replace_target
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            relative = 'runs_fewshot/fs50/mft/yrd/run_001'
+            relative = 'runs_fewshot/fs50/ncglf2/yrd/run_001'
             target = root / relative
             target.mkdir(parents=True)
             (target / 'weights.pth').write_text('old')

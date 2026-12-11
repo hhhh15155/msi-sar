@@ -1,6 +1,6 @@
 # 项目文档总目录
 
-2026-10-23 按用户要求删除旧自研 V0–V8 版本线及其全部实验结果后，本目录已同步清理：旧结果表、V6 说明与旧批次实验页已删除（历史见 Git 提交）。2026-11-02 按用户要求删除 HSLiNets 基线（代码、配置、脚本、vendor 快照与结果），相关索引已同步更新，删除与三端同步记录见 [HSLiNets 删除与三端同步](operations/2026-11-02-hslinets-removal.md)。
+2026-12-11 状态：已确立自研主模型 **[HDNRNet](experiments/hdnrnet.md)**、引入 **NCGLF2**（Information Fusion 2024），并将暂不入主表的基线、历史网格与一次性脚本统一归档（见 [2026-12-11 归档记录](archive/2026-12-11-archived-baselines.md)）；仓库结构化治理规则见 [AGENTS.md 第 0 节](../AGENTS.md#0-仓库结构化治理原则所有-agent-必须遵守)。历史删除记录：2026-10-23 删除旧自研 V0–V8，2026-11-02 删除 [HSLiNets](operations/2026-11-02-hslinets-removal.md)，2026-12-11 移除 `FreKFuse`、`M2Heat` 与 `optical_sar`。
 
 ## 按问题找文档
 

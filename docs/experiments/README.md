@@ -18,19 +18,14 @@
 
 | 入口 | 状态 |
 | --- | --- |
-| `scripts/train_eval_{dfinet,frekfuse,mghofnet,msfmamba,softformer}.py` | 旧集成基线的训练 + 测试入口（代码保留，结果目录见下） |
-| `scripts/train_eval_{dffnet,m2heat,mft,dcmnet}.py` | 新适配的 HSI–LiDAR 基线，CPU 合成数据验证通过、已按统一协议完成 110 主实验；见各 `baselines/<model>/README.md` |
-| `scripts/train_eval_m2heat_redesign.py` | [M2Heat 小窗口改造](m2heat-redesign.md)，沿用三个现有数据集配置 |
-| `scripts/run_m2heat_ablations.py --suite coupled` | [MSI–SAR 耦合热传导实验](m2heat-coupled.md)，三个数据集、七个变体 |
-| `scripts/train_eval_paired_interaction.py` | [MSI–SAR 配对交互模型](paired-interaction.md)，独立分数、中心化交互及折外监督对照 |
-| `scripts/train_eval_msi_sar_candidates.py` | [MSI–SAR 端到端候选模型](msi-sar-candidates.md)，热传导门控、多阶通道交互与小波融合及其对照 |
-| `scripts/train_eval_msi_sar_candidates.py --job DATASET:VARIANT` | [MSI–SAR 空间编码与交互候选](msi-sar-spatial.md)，动态邻域融合、共享令牌和大核编码 |
-| `scripts/train_eval_msi_sar_candidates.py --job DATASET:VARIANT` | [五项光学–SAR 论文机制的中心像元适配](../../baselines/optical_sar/README.md)，使用三组主实验和五种子 |
-| `scripts/train_eval_msi_sar_candidates.py --job DATASET:VARIANT` | [MSI–SAR 残差融合与训练目标](msi-sar-residual.md)，M2Heat P 的 11 个融合及损失对照 |
-| `scripts/train_eval_msi_sar_candidates.py --job DATASET:VARIANT` | [MSI–SAR 共同特征、条件残差与对比学习](msi-sar-representation.md)，三组匹配对照 |
-| `scripts/eval_<model>.py`、`scripts/infer_<model>.py` | 已有 run 的评估与整图推理 |
-| `scripts/experiment_grid.py` | 只打印旧基线网格，不启动训练 |
-| `scripts/main_experiment.py` | **已删除**（原用于 V0–V8 队列） |
+| `scripts/train_eval_hdnrnet.py`、`scripts/eval_hdnrnet.py`、`scripts/infer_hdnrnet.py` | **当前自研主模型 [HDNRNet](hdnrnet.md)**（支持 `--fusion-mode spatial/global/mean` 消融开关），配置 `configs/hdnrnet_*.yaml` |
+| `scripts/train_eval_{dfinet,msfmamba,softformer}.py` | 3 个现役旧集成对比基线（已完成 110 主实验） |
+| `scripts/train_eval_{dcmnet,thsgr,s2atnet}.py` | 3 个现役第三方多源对比基线（已完成 110 主实验） |
+| `scripts/train_eval_ncglf2.py` | **新引入的 NCGLF2（Information Fusion 2024，原生含 GRSS-DFC-2007）**；本地合成验证通过、待授权正式训练；见 [NCGLF2 README](../../baselines/ncglf2/README.md) |
+| `scripts/eval_<model>.py`、`scripts/infer_<model>.py` | 已有 run 的测试重评估与分模式出图 |
+| `scripts/check_training_protocol.py` | 只读审计主模型及全部 7 个现役对比基线的 `mghofnet-v1` 协议一致性 |
+
+> **2026-12-11 项目整理记录**：按用户要求确立 `HDNRNet` 为唯一主模型，新引入 `NCGLF2`（Information Fusion 2024），并将暂不入主表的 4 个基线（`MGHOFNet`、`MFT`、`DFFNet`、`GFSFN`）归档至各目录 `archive/` 子目录（见 [归档记录](../archive/2026-12-11-archived-baselines.md)）；同时在本地移除探索期废弃变体、`FreKFuse`、`M2Heat` 与 5 项 `optical_sar` 适配（均未删除本地或远端 `runs/` 与 `runs_fewshot/` 历史实验结果）。当前现役共 **1 主模型 + 7 个 2024–2026 对比基线**。
 
 运行任何训练前必须先做 smoke test；**没有用户明确授权不启动实验**。
 
@@ -39,7 +34,7 @@
 - 三个数据集：`yrd`、`yrd2509new`、`grss07`，配置在 `configs/datasets/`。
 - 主实验训练量：YRD 每类 50（8 类共 400）、YRD2509NEW 每类 50（9 类共 450）、GRSS07 custom `[674,1481,752,45,30]`（5 类共 2982）。
 - 固定划分：按类别与种子抽固定训练数量，其余标注像元测试，无验证集；patch 11、训练 batch 128、测试 batch 1024、FP32，实际以各 YAML 为准。
-- 2026-10-23 用户指定多次运行按测试 OA 最高者出图。四个新适配基线（DFFNet／M2Heat／MFT／DCMNet）当前 12 份配置均为 `num_runs: 5`、`seeds: [202201,202202,202203,202204,202205]`、`eval.run_index: best`；后续新 baseline 默认沿用这一协议。
+- 2026-10-23 用户指定多次运行按测试 OA 最高者出图。现役新适配基线（NCGLF2／DCMNet／THSGR／S²ATNet）主实验配置均为 `num_runs: 5`、`seeds: [202201,202202,202203,202204,202205]`、`eval.run_index: best`；后续新 baseline 默认沿用这一协议。
 - 2026-10-31 起所有模型统一为 MGHOFNet 流程 `mghofnet-v1`：每次运行训练 200 epochs，AdamW 学习率 `0.001`、权重衰减 `0.01`，epoch 后 CosineAnnealingLR（T_max=epochs、eta_min=`0.000001`）；普通交叉熵，无梯度裁剪；无预训练，训练结束评估最终 checkpoint（即使文件名是 `model_best.pth`）。
 - 公共数据流水线：逐通道整图 min-max、constant 补零；50% 不变换、12.5% 水平翻转、12.5% 垂直翻转，三种旋转各约 8.33%，MSI/SAR 同步。cuDNN `deterministic=True`、`benchmark=False`。模型自身结构/宽度/Dropout 保留各自设计。
 - 新运行保存有效配置、`dataset_config.yaml` 和 `training_protocol.json`；历史结果仍按原运行协议解释，不能因为仓库默认改变而改名为新协议结果。历史 reflect 模型重评估保留 reflect；MGHOFNet/SoftFormer 按旧保存 pad_mode；优先读取运行内的数据配置快照，没有历史快照时不能完整保证原预处理身份。
@@ -68,4 +63,4 @@ S²ATNet的三数据集配置为 `configs/s2atnet_*.yaml`；沿用本页完整�
 
 ## 统一流程入口
 
-[项目训练 skill](../../.agents/skills/msi-sar-training-protocol/SKILL.md)固定执行步骤。公共实现为 `baselines/protocol.py`、`data.py`、`training.py`、`prediction.py`；全部 12 个模型入口复用，不另外维护优化器或数据增强。`python -s scripts/check_training_protocol.py` 只审计配置和调用链，不启动训练。变更记录见[统一训练记录](../operations/2026-10-31-unified-training.md)。
+[项目训练 skill](../../.agents/skills/msi-sar-training-protocol/SKILL.md)固定执行步骤。公共实现为 `baselines/protocol.py`、`data.py`、`training.py`、`prediction.py`；主模型与全部 7 个现役统一基线入口复用，不另外维护优化器或数据增强。`python -s scripts/check_training_protocol.py` 只审计配置和调用链，不启动训练。变更记录见[统一训练记录](../operations/2026-10-31-unified-training.md)。

@@ -15,7 +15,9 @@ from baselines.protocol import TRAINING_DEFAULTS
 def audit() -> tuple[list[str], int, int]:
     problems = []
     models = sorted(p.parent.name for p in (ROOT / 'baselines').glob('*/train.py'))
-    shared_entrypoints = {'optical_sar': ROOT / 'scripts/train_eval_msi_sar_candidates.py'}
+    shared_entrypoints = {
+        'hdnrnet': ROOT / 'models/hdnrnet_runner.py',
+    }
     count = 0
     for path in (ROOT / 'configs').glob('*.yaml'):
         config = yaml.safe_load(path.read_text(encoding='utf-8-sig'))

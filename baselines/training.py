@@ -40,7 +40,7 @@ def forward_batch(model, batch, device, config: dict):
     """Normalize packed/dual inputs and tensor/dictionary outputs without changing models."""
     *inputs, targets = batch
     inputs = [x.to(device) for x in inputs]
-    if len(inputs) == 1 and config.get('model') in ('frekfuse', 'msfmamba', 'mghofnet', 'softformer'):
+    if len(inputs) == 1 and config.get('model') in ('msfmamba', 'mghofnet', 'softformer'):
         x = inputs[0].squeeze(1)
         ms = int(config.get('ms_channels', config.get('hsi_channels', 10)))
         sar = int(config.get('sar_channels', config.get('aux_channels', 4)))

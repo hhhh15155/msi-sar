@@ -10,9 +10,7 @@ TORCH_AVAILABLE = importlib.util.find_spec("torch") is not None
 EINOPS_AVAILABLE = importlib.util.find_spec("einops") is not None
 
 MODELS = (
-    ("dffnet", "DFFNet"),
-    ("m2heat", "M2Heat"),
-    ("mft", "MFT"),
+    ("ncglf2", "NCGLF2"),
     ("dcmnet", "DCMNet"),      # the released routing cells import einops
 )
 

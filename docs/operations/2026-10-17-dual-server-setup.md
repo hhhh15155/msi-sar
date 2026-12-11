@@ -6,7 +6,7 @@
 
 | 项目 | server110 | server116 |
 | --- | --- | --- |
-| SSH 别名 | `server110` | `server116` |
+| SSH 别名 | `server110`（内网）、`server110-tailscale`（Tailscale） | `server116`（内网）、`server116-tailscale`（Tailscale） |
 | 登录用户 | `fangyan` | `wwl` |
 | 项目目录 | `/ssd/gaojianchun/msi-sar` | `/data/gjc/msi-sar` |
 | Python | `/home/fangyan/.conda/envs/gjc/bin/python` | `/home/wwl/.conda/envs/gjc/bin/python` |
@@ -14,6 +14,13 @@
 | 设备 | RTX 3090 24GB，一张 | V100-PCIE 32GB，两张 |
 | 建议物理卡 | 0 | 1，执行前重新检查占用 |
 | 后台工具 | screen | screen |
+
+2026-12-01 在 Windows 本机配置并验证两个 Tailscale 别名，分别复用对应内网别名的登录用户和密钥。`server110-tailscale` 还使用原内网地址下已信任的主机密钥验证服务器。`server116-tailscale` 沿用保活设置和 `7897` 反向转发，端口被占用时 SSH 会提示转发失败并继续登录。可从本机使用以下命令检查项目目录。
+
+```powershell
+ssh server110-tailscale 'cd /ssd/gaojianchun/msi-sar && pwd && git status --short && git rev-parse HEAD'
+ssh server116-tailscale 'cd /data/gjc/msi-sar && pwd && git status --short && git rev-parse HEAD'
+```
 
 116 的有效 Python 为 3.11.13，NumPy 2.0.1、SciPy 1.16.0、h5py 3.14.0、PyYAML 6.0.3、scikit-learn 1.7.1、tqdm 4.69.0 均可导入。其 PyTorch 实际来自 `/home/wwl/.local/lib/python3.11/site-packages/torch`；部分依赖也使用用户级包。本次保留已有运行方式，没有安装或升级依赖。禁用 user-site 的试验会因缺少 `typing_extensions` 而导入失败，不能直接加 `PYTHONNOUSERSITE=1`。
 

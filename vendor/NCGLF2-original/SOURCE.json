@@ -1,0 +1,22 @@
+{
+  "repository": "https://github.com/renqi1998/NCGLF2",
+  "commit": "b4dd6032037e77a29b3896746300958a0c6e97a3",
+  "commit_date": "2024-08-17T20:45:27+08:00",
+  "license": "Apache-2.0 (LICENSE file preserved verbatim from upstream commit)",
+  "excluded_upstream_artifacts": [
+    "best_model.pth.tar (binary checkpoint excluded)",
+    "figs/ (paper images excluded)",
+    "datasets/ (placeholder excluded)",
+    "__pycache__/ (compiled bytecode excluded)"
+  ],
+  "files_sha256": {
+    "LICENSE": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6",
+    "README.md": "559ad3c8bfba8ce9a453186d296ece703e07e79a23b23d52260295fb74f0c389",
+    "requirements.txt": "d71a505122af575787f2e8cf25cf324a54357c8334ed7c8cfe41640aa8969643",
+    "model.py": "2e67cdb401f42796d7fb98f056d407bcb7dca017f285c0a93cb4a86a1f015f8c",
+    "main.py": "785d64f0e90bc0a2ba6b2bff24db8310876d023cb6a973782eee868cbd811948",
+    "utils.py": "fedb52f6331055e33c1142033e8b253ba9e407b4659aec72eb602aa224fdd8d8",
+    "auxil.py": "d5a57ade3fb5235b013e9bc5219edc6abf10326a34f9250a6c9c27fab3481f2d",
+    "hyper_pytorch.py": "4a8359d9f0c4461a6443d6ea3063cfc84edcc359c217db3a98994f5cff319b0e"
+  }
+}

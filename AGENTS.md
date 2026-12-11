@@ -4,13 +4,37 @@
 
 **新增 baseline 的必读入口（适用于所有 agent，包括子 agent）**：遇到“引入／增加／集成／适配 baseline、将 HSI–LiDAR 方法迁入 MSI–SAR、对齐新模型配置”等实现任务，必须先读取并执行项目 skill [msi-sar-baseline-adaptation](.agents/skills/msi-sar-baseline-adaptation/SKILL.md) 和 [模型适配规则](docs/models/baseline-adaptation.md)。即使运行环境不支持 skill 自动发现，也必须按上述相对路径读取，不得只复制 vendor 源码后宣称集成完成。仅文献／源码审查仍遵守只读边界，不因本规则自动实施或训练。
 
+## 0. 仓库结构化治理原则（所有 Agent 必须遵守）
+
+为防止代码、配置、脚本与临时产物再次堆积变乱，所有 agent 在本仓库工作时必须具备**强结构化与最小作用域意识**：
+
+1. **现役核心范围锚定（Active Scope Lock）**
+   - **自研主模型（仅 1 个）**：`HDNRNet`（`models/hdnrnet.py`、`models/hdnrnet_runner.py`）
+   - **现役对比基线（7 个，全 2024–2026）**：`dfinet`、`softformer`、`ncglf2`、`dcmnet`、`s2atnet`、`msfmamba`、`thsgr`
+   - **目标数据集（仅 3 个）**：`yrd`（MSI 10 + SAR 4，8 类）、`yrd2509new`（MSI 10 + SAR 4，9 类）、`grss07`（MSI 6 + SAR 1，5 类）
+   - 未经用户明确指令，不得把范围外的候选模型、历史变体或非主实验网格塞回现役一级目录。
+2. **一级目录纯粹性（Strict Active Layout）**
+   - `models/`：只保留自研主模型核心代码与编排入口；
+   - `baselines/` 与 `vendor/` 一级目录：严格只保留现役对比基线，且二者保持一一对应；
+   - `configs/` 一级目录：严格只保留 `现役模型 × 3 目标数据集` 的主实验 YAML（当前 8 × 3 = 24 份）；`configs/datasets/` 一级目录只保留 3 份目标数据集 YAML；
+   - `scripts/` 一级目录：严格只保留现役模型的 `{train_eval,eval,infer}_<model>.py` 与核心审计／数据校验／队列工具；
+   - `tests/` 一级目录：严格只保留现役模型与公共协议回归测试；
+   - 仓库根目录：只留 `README.md`、`AGENTS.md`、`requirements*.txt` 等顶层必要文件，禁止散落临时脚本、日志、说明或调试输出。
+3. **三态生命周期管理（Active / Archive / Remove）**
+   - **主模型消融优先开关化**：验证模块或对照变体时，优先在主模型内通过配置开关（如 `HDNRNet` 的 `fusion_mode`）实现，**禁止每试一个想法就新建并行模型文件、脚本和配置目录**；
+   - **暂不入主表但有参考价值 → 统一归档**：旧基线、历史 few-shot 网格、一次性建库／分析脚本与历史测试统一迁入各对应 `archive/` 子目录（`baselines/archive/`、`configs/archive/`、`configs/datasets/archive/`、`scripts/archive/`、`vendor/archive/`、`tests/archive/`），并在 `docs/archive/` 登记清单，绝不与现役文件混放；
+   - **确认废弃 → 联动彻底清理**：删除模型或变体前必须先全仓扫描依赖（跨基线 import、runner、配置、入口脚本、vendor、测试与索引文档），联动清理干净，不留悬空引用或孤儿文件；
+   - **数据与结果红线**：任何代码清理或归档操作都**不得擅自删除 `data/` 原始数据／标注，或本地／远端 `runs/`、`runs_fewshot/` 实验结果**；临时排查产物仅放 `tmp/` 且用完即清。
+4. **改动收尾闭环（Mandatory Post-Change Hygiene）**
+   - 每次增、删、归档模型、配置或脚本后，必须同步更新 `AGENTS.md` 与对应 `README.md` 索引，并运行 `python -s scripts/check_training_protocol.py` 及核心 `pytest` 回归测试，确保仓库始终保持干净、对称、可直接交接。
+
 ## 1. 本地与远端位置
 
 | 项目 | 位置／说明 |
 | --- | --- |
 | 本地工作目录 | `D:\gaojianchun\msi-sar`（Windows，PowerShell） |
-| server110 | `ssh server110`（口述 `sever110`）；用户 `fangyan`；目录 `/ssd/gaojianchun/msi-sar` |
-| server116 | `ssh server116`；用户 `wwl`；目录 `/data/gjc/msi-sar` |
+| server110 | 内网 `ssh server110`（口述 `sever110`），Tailscale `ssh server110-tailscale`；用户 `fangyan`；目录 `/ssd/gaojianchun/msi-sar` |
+| server116 | 内网 `ssh server116`，Tailscale `ssh server116-tailscale`；用户 `wwl`；目录 `/data/gjc/msi-sar` |
 | server110 Python | `/home/fangyan/.conda/envs/gjc/bin/python`；RTX 3090，物理 GPU 0 |
 | server116 Python | `/home/wwl/.conda/envs/gjc/bin/python`；两张 V100，后续优先核实物理 GPU 1 的资源 |
 | Git origin | `https://github.com/hhhh15155/msi-sar.git` |
@@ -25,6 +49,8 @@ ssh server110 'cd /ssd/gaojianchun/msi-sar && pwd && git status --short && git r
 ```
 
 server116 对应 `ssh server116 'cd /data/gjc/msi-sar && pwd && git status --short && git rev-parse HEAD'`。不要把 `ssd/...` 或 `data/...` 当成上述绝对路径。SSH 连通验证不等于当前聊天已切换为远端工作区；每次操作都要明确执行所在机器和路径。
+
+内网不可达或本机通过 Tailscale 连接时，改用 `ssh server110-tailscale` 或 `ssh server116-tailscale`。每台服务器的两个别名登录同一台主机。server116 的 Tailscale 别名在反向转发端口 `7897` 被占用时仍可继续登录。
 
 ## 2. 两端版本与同步
 
@@ -50,7 +76,7 @@ server116 对应 `ssh server116 'cd /data/gjc/msi-sar && pwd && git status --sho
 - 标注有限，但不要求 episodic few-shot 框架。现有 few-shot 命名通常表示每类固定训练样本数，应以配置和实现为准。
 - 分类性能优先，避免没有验证收益的重复模块堆叠；新增机制应有明确问题、对照和消融。
 - 优先采用不依赖 Mamba／SSM 的模型；可用门控，暂不优先使用“中心像素作为 Query 查询跨模态邻域”的融合方式。已有 Mamba 基线不因此删除。
-- 当前没有自研主模型。2026-10-23 按用户要求删除旧自研 V0–V8 版本线及全部相关结果；当前模型库为旧集成基线（DFI-Net、FreKFuse、MGHOFNet、MSFMamba、SoftFormer）与新适配的 HSI–LiDAR 基线（DFFNet、M2Heat、MFT、DCMNet，均完成合成数据验证并已在 110 按统一协议完成主实验）。HSLiNets 已于 2026-11-02 按用户要求连同代码、配置、脚本、vendor 快照与结果删除。改模型前先核实 `baselines/` 与对应 README。
+- **当前主模型（2026-12-11 定型）**：自研主模型为 **HDNRNet**（`models/hdnrnet.py`、`models/hdnrnet_runner.py`，配置 `configs/hdnrnet_*.yaml`，入口 `scripts/{train_eval,eval,infer}_hdnrnet.py`，文档 `docs/experiments/hdnrnet.md`），独立封装自已验证的 `ls_spatial` 双流热扩散 + 跨模态邻域重装配（CMNR）架构，内置 `fusion_mode: spatial / global / mean` 消融开关。此前探索期各类变体，以及 `FreKFuse`、`M2Heat` 与 5 项 `optical_sar` 适配已在本地清理（历史存于 Git 提交，未删除本地或远端 `runs/`、`runs_fewshot/` 实验结果）。当前现役对比基线为 **7 个 2024–2026 统一主基线**（DFI-Net、SoftFormer、NCGLF2、DCMNet、S²ATNet、MSFMamba、THSGR，其中 `NCGLF2` 为新引入的 Information Fusion 2024 基线，已完成本地合成检查、待授权正式训练）；暂不入主表的 4 个基线（MGHOFNet、MFT、DFFNet、GFSFN）已归档至各目录 `archive/` 子目录（详见 `docs/archive/2026-12-11-archived-baselines.md`）。改模型前先核实 `models/`、`baselines/` 与对应 README。
 
 ## 4. 代码布局与实验规范
 

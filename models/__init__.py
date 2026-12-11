@@ -1,6 +1,7 @@
-from .frekfuse import FreKFuse, FreKFuseLite
+from .hdnrnet import CMNRFusion, FUSION_MODES, HDNRNet
 
 __all__ = [
-    "FreKFuse",
-    "FreKFuseLite",
+    "CMNRFusion",
+    "FUSION_MODES",
+    "HDNRNet",
 ]

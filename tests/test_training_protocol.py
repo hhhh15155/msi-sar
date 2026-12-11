@@ -12,8 +12,8 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-MODELS = ('dfinet', 'frekfuse', 'mghofnet', 'msfmamba', 'softformer',
-          'dffnet', 'm2heat', 'mft', 'dcmnet', 'thsgr', 'gfsfn', 's2atnet')
+MODELS = ('dfinet', 'msfmamba', 'softformer',
+          'ncglf2', 'dcmnet', 'thsgr', 's2atnet')
 
 
 def test_all_checked_in_configs_use_mghofnet_protocol():
@@ -106,15 +106,24 @@ def test_packed_and_dual_patches_match_mghofnet_reference_at_edges_and_after_aug
         assert (packed[index][0][0, :, :, 0] == 0).all()
 
 
-def test_config_generators_do_not_restore_old_settings(tmp_path):
-    from scripts.generate_grss07_configs import generate_configs
-    from scripts.generate_msfmamba_configs import _yaml_config
+def test_active_main_configs_cover_all_eight_models_and_three_datasets():
     from baselines.protocol import TRAINING_DEFAULTS
-    configs = [yaml.safe_load(p.read_text(encoding='utf-8')) for p in generate_configs(tmp_path)]
-    configs.append(yaml.safe_load(_yaml_config('yrd', 4, 50, [[0, 0, 0]])))
-    for config in configs:
+
+    active_models = ('hdnrnet',) + MODELS
+    expected = {
+        f'{model}_{setting}.yaml'
+        for model in active_models
+        for setting in ('yrd_fs50', 'yrd2509new_fs50', 'grss07_custom')
+    }
+    actual = {p.name for p in (ROOT / 'configs').glob('*.yaml')}
+    assert actual == expected
+    for name in sorted(actual):
+        config = yaml.safe_load((ROOT / 'configs' / name).read_text(encoding='utf-8-sig'))
         for key, value in TRAINING_DEFAULTS.items():
-            assert config[key] == value, (config['model'], key)
+            assert config[key] == value, (name, key)
+        for forbidden in ('use_validation', 'select_best_by', 'test_interval', 'test_every_epochs'):
+            assert forbidden not in config, (name, forbidden)
+        assert config['infer']['save_full_map'] is False, name
 
 
 @pytest.mark.skipif(importlib.util.find_spec('torch') is None, reason='PyTorch unavailable')
@@ -147,7 +156,7 @@ def test_test_labeled_and_full_predictions_agree_at_zero_padded_edges():
 @pytest.mark.skipif(importlib.util.find_spec('torch') is None, reason='PyTorch unavailable')
 def test_mghofnet_actual_model_dual_training_and_packed_prediction(tmp_path):
     import torch
-    from baselines.mghofnet.model import MGHOFNet
+    from baselines.archive.mghofnet.model import MGHOFNet
     from baselines.training import set_seed, build_optimizer_scheduler, train_epoch, forward_batch
     from baselines.protocol import prepare_training_config
     torch.set_num_threads(1)
@@ -204,23 +213,3 @@ def test_mat_normalization_and_saved_protocol_identity(tmp_path):
     assert saved['seeds'] == [202201]
     assert effective_dataset_config({}, dict(model='dfinet'))['normalization'] == 'global_minmax_center'
     assert effective_dataset_config({}, dict(model='mghofnet'))['normalization'] == 'per_channel_minmax'
-
-
-@pytest.mark.skipif(importlib.util.find_spec('torch') is None, reason='PyTorch unavailable')
-def test_frekfuse_dictionary_output_uses_same_cross_entropy_step():
-    import torch
-    from models.frekfuse import FreKFuseLite
-    from baselines.training import build_optimizer_scheduler, train_epoch, forward_batch
-    from baselines.protocol import prepare_training_config
-    torch.set_num_threads(1)
-    config = prepare_training_config(dict(model='frekfuse', ms_channels=6, sar_channels=1, epochs=2))
-    model = FreKFuseLite(ms_channels=6, sar_channels=1, num_classes=3, patch_size=11)
-    optimizer, _ = build_optimizer_scheduler(model, config)
-    x, targets = torch.randn(2, 1, 7, 11, 11), torch.tensor([0, 2])
-    assert np.isfinite(train_epoch(model, [(x, targets)], optimizer, torch.device('cpu'), config))
-    model.eval()
-    with torch.no_grad():
-        logits, _ = forward_batch(model, (x, targets), torch.device('cpu'), config)
-        original = model(x[:, 0, :6], x[:, 0, 6:], labels=targets)
-    torch.testing.assert_close(logits, original['logits'])
-    torch.testing.assert_close(torch.nn.functional.cross_entropy(logits, targets), original['losses']['total'])

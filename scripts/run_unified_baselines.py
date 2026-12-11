@@ -1,4 +1,4 @@
-"""Run only the 36 authorized main experiments, with explicit replacement and GPU admission."""
+"""Run only the 21 authorized main experiments, with explicit replacement and GPU admission."""
 from __future__ import annotations
 
 import argparse
@@ -14,8 +14,8 @@ import time
 from datetime import datetime
 
 ROOT = Path(__file__).resolve().parents[1]
-MODELS = ('mghofnet', 'dfinet', 'frekfuse', 'msfmamba', 'softformer',
-          'dffnet', 'm2heat', 'mft', 'dcmnet', 'thsgr', 'gfsfn', 's2atnet')
+MODELS = ('dfinet', 'msfmamba', 'softformer', 'ncglf2',
+          'dcmnet', 'thsgr', 's2atnet')
 SETTINGS = (('grss07', 'grss07_custom', 'grss07_custom'),
             ('yrd2509new', 'yrd2509new_fs50', 'fs50'), ('yrd', 'yrd_fs50', 'fs50'))
 SEEDS = list(range(202201, 202206))
@@ -48,7 +48,7 @@ def fingerprint(target: Path) -> str | None:
 
 def checked_target(root: Path, relative: str) -> Path:
     if relative not in {task['target'] for task in make_tasks()}:
-        raise ValueError(f'Target is outside the explicit 39-result replacement list: {relative}')
+        raise ValueError(f'Target is outside the explicit 21-result replacement list: {relative}')
     root = root.resolve()
     target = root / relative
     current = target
