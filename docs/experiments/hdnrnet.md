@@ -9,15 +9,19 @@
 
 核心实现见 [models/hdnrnet.py](../../models/hdnrnet.py)，统一训练／评估／出图编排见 [models/hdnrnet_runner.py](../../models/hdnrnet_runner.py)。
 
-## 轻量消融开关
+## 轻量消融与参数敏感性开关
 
-模型通过配置文件的 `fusion_mode` 字段（或训练入口 `--fusion-mode`）统一支持论文核心消融，不再维护零散变体脚本：
+模型通过配置文件字段或 `scripts/train_eval_hdnrnet.py` CLI 参数统一支持完整论文消融与参数敏感性实验，不在 `configs/` 或 `models/` 中复制零散变体：
 
-| `fusion_mode` | 融合方式 | 有效参数量（YRD / GRSS07） |
-| --- | --- | ---: |
-| `spatial`（默认主模型） | 逐像元 18 项跨模态联合邻域重装配（CMNR） | 208,824 / 204,693 |
-| `global`（同参数对照） | 权重 logits 整窗取均值后再做 18 项联合归一化 | 208,824 / 204,693 |
-| `mean`（无重装配对照） | 双路编码输出直接逐元素均值 `(M + S) / 2` | 187,880 / 183,749 |
+| 开关维度 | 参数 / 选项 | 用途 |
+| --- | --- | --- |
+| 输入模态 | `--modality both\|msi_only\|sar_only` | MSI 单模态、SAR 单模态与双模态融合消融 |
+| 宏观模块 | `--no-stem`、`--depth 0` | 去除 MSSE（零填充映射）或去除 FHDE（保留 MSSE+CMNR），配合 116 已完成基线补齐完整 2³ 模块消融 |
+| 融合方式 | `--fusion-mode spatial\|global\|mean\|concat\|pointwise` | CMNR 空间重装配、全局共享权重、直接均值、传统 Concat+1×1、7×7 上下文 1×1 逐像元 2 路门控 |
+| CMNR 内部机制 | `--center-prior`、`--no-boundary-mask`、`--context-kernel` | 中心残差先验 $\tau$、边界有效性掩码、大核上下文尺寸 $k_{\text{ctx}}$ 消融与敏感性 |
+| 结构与样本敏感性 | `--patch-size`、`--depth`、`--dim`、`--groups`、`--train-count-per-class` | 空间窗口 $P$、深度×宽度 $(L,D)$、分组数 $G$ 及少样本量 $N_s$ 敏感性分析 |
+
+批量队列编排入口见 [run_hdnrnet_study.py](../../scripts/run_hdnrnet_study.py)（含 Stage 0 8 模型复杂度/耗时基准 + 4 阶段 114 项未完成消融与敏感性队列，自动跳过已完成项）。
 
 > 与原 110 已验证 `ls_spatial` 权重逐位等价：独立重构后的 `HDNRNet` 移除了旧原型中闲置的后半 64 通道 Stem 权重（省去 74,112 个零梯度参数），并通过 `HDNRNet.convert_ls_spatial_state_dict` 无损兼容已有 110 checkpoint（CPU 合成前向最大绝对误差 `0.000e+00`）。
 

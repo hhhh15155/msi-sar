@@ -105,6 +105,84 @@ class HDNRNetModelTests(unittest.TestCase):
             torch.testing.assert_close(restored(x), y_batch)
             torch.testing.assert_close(restored(x[1:]), y_batch[1:], rtol=1e-5, atol=1e-5)
 
+    def test_ablation_and_sensitivity_switches(self) -> None:
+        import torch
+        from torch.nn import functional as F
+        from models.hdnrnet import HDNRNet, MODALITIES, PointwiseGateFusion
+        from models.hdnrnet_runner import _apply_overrides
+
+        torch.set_num_threads(1)
+        torch.manual_seed(202201)
+
+        # Modality ablations (msi_only / sar_only) + macro ablations (depth=0 / use_stem=False)
+        for kwargs in (
+            {"modality": "msi_only"},
+            {"modality": "sar_only"},
+            {"depth": 0, "fusion_mode": "spatial"},
+            {"use_stem": False, "depth": 2, "fusion_mode": "spatial"},
+            {"fusion_mode": "concat"},
+            {"fusion_mode": "pointwise"},
+            {"center_prior": 0.0},
+            {"use_boundary_mask": False},
+            {"context_kernel": 3},
+            {"context_kernel": 5},
+            {"context_kernel": 9},
+        ):
+            model = HDNRNet(num_classes=8, patch_size=11, spectral_channels=10, sar_channels=4, **kwargs)
+            x = torch.randn(3, 1, 14, 11, 11)
+            out = model(x)
+            self.assertEqual(out.shape, (3, 8))
+            self.assertTrue(torch.isfinite(out).all())
+            F.cross_entropy(out, torch.tensor([0, 1, 2])).backward()
+            for name, param in model.named_parameters():
+                self.assertIsNotNone(param.grad, (kwargs, name))
+                self.assertTrue(torch.isfinite(param.grad).all(), (kwargs, name))
+
+        # Parameter sensitivity grid: patch_size, (depth, dim), groups
+        for patch in (5, 7, 9, 11, 13, 15):
+            m = HDNRNet(num_classes=5, patch_size=patch, spectral_channels=6, sar_channels=1).eval()
+            self.assertEqual(m(torch.randn(2, 1, 7, patch, patch)).shape, (2, 5))
+        for depth in (1, 2, 3):
+            for dim in (32, 64, 128):
+                m = HDNRNet(num_classes=8, patch_size=11, spectral_channels=10, sar_channels=4, dim=dim, depth=depth).eval()
+                self.assertEqual(m(torch.randn(2, 1, 14, 11, 11)).shape, (2, 8))
+        for groups in (1, 2, 4, 8, 16):
+            m = HDNRNet(num_classes=8, patch_size=11, spectral_channels=10, sar_channels=4, groups=groups).eval()
+            self.assertEqual(m(torch.randn(2, 1, 14, 11, 11)).shape, (2, 8))
+
+        # Boundary mask ablation changes corner weights as expected
+        masked = HDNRNet(num_classes=8, patch_size=11, use_boundary_mask=True).eval()
+        unmasked = HDNRNet(num_classes=8, patch_size=11, use_boundary_mask=False).eval()
+        msi, sar = torch.randn(1, 64, 11, 11), torch.randn(1, 64, 11, 11)
+        self.assertEqual(float(masked.fusion.weights(msi, sar)[0, 0, 0, 0]), 0.0)
+        self.assertGreater(float(unmasked.fusion.weights(msi, sar)[0, 0, 0, 0]), 0.0)
+
+        # PointwiseGateFusion starts at exact 50/50 equilibrium
+        pw = PointwiseGateFusion(dim=64, groups=8, context_kernel=7).eval()
+        torch.testing.assert_close(pw(msi, sar), 0.5 * (msi + sar))
+
+        # Split override replaces stale train_counts completely
+        merged = _apply_overrides(
+            {"split": {"method": "fixed_train_counts", "train_counts": [50] * 8}},
+            {"split": {"method": "fixed_train_counts", "train_count_per_class": 10}},
+        )
+        self.assertNotIn("train_counts", merged["split"])
+        self.assertEqual(merged["split"]["train_count_per_class"], 10)
+        self.assertEqual(MODALITIES, ("both", "msi_only", "sar_only"))
+
+    def test_study_task_manifest_integrity(self) -> None:
+        from scripts.run_hdnrnet_study import make_study_tasks
+
+        tasks = make_study_tasks(ROOT / "runs" / "hdnrnet_study")
+        counts: dict[str, int] = {}
+        keys = set()
+        for task in tasks:
+            counts[task["stage"]] = counts.get(task["stage"], 0) + 1
+            self.assertNotIn(task["key"], keys)
+            keys.add(task["key"])
+        self.assertEqual(counts, {"ablation": 27, "fewshot": 24, "sensitivity_core": 39, "sensitivity_cmnr": 24})
+        self.assertEqual(len(tasks), 114)
+
     def test_legacy_ls_spatial_state_dict_conversion(self) -> None:
         import torch
         from models.hdnrnet import HDNRNet

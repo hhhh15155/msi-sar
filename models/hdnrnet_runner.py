@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import time
 
 import imageio.v2 as imageio
 import numpy as np
@@ -16,7 +17,7 @@ from baselines.prediction import infer_full_image, predict_labeled_samples
 from baselines.protocol import effective_dataset_config, prepare_training_config
 from baselines.split import split_from_config
 from baselines.training import build_optimizer_scheduler, record_protocol, set_seed, train_epoch
-from models.hdnrnet import FUSION_MODES, HDNRNet
+from models.hdnrnet import FUSION_MODES, MODALITIES, HDNRNet
 
 DEFAULT_PALETTE = {
     "background": [0, 0, 0],
@@ -90,6 +91,9 @@ def build_model(config: dict, num_classes: int) -> HDNRNet:
     fusion_mode = str(config.get("fusion_mode", "spatial"))
     if fusion_mode not in FUSION_MODES:
         raise ValueError(f"Unsupported fusion_mode {fusion_mode!r}; expected one of {FUSION_MODES}")
+    modality = str(config.get("modality", "both"))
+    if modality not in MODALITIES:
+        raise ValueError(f"Unsupported modality {modality!r}; expected one of {MODALITIES}")
     return HDNRNet(
         num_classes=num_classes,
         patch_size=int(config["patch_size"]),
@@ -99,6 +103,11 @@ def build_model(config: dict, num_classes: int) -> HDNRNet:
         depth=int(config.get("depth", 2)),
         groups=int(config.get("groups", 8)),
         fusion_mode=fusion_mode,
+        modality=modality,
+        use_stem=bool(config.get("use_stem", True)),
+        context_kernel=int(config.get("context_kernel", 7)),
+        center_prior=float(config.get("center_prior", 3.5)),
+        use_boundary_mask=bool(config.get("use_boundary_mask", True)),
         raw_logits=bool(config.get("raw_logits", False)),
     )
 
@@ -153,50 +162,92 @@ def train_one_run(
     log_file = run_dir / "log.txt"
 
     epochs = int(config["epochs"])
+    save_intermediate = bool(config.get("save_intermediate_checkpoints", True))
+    train_start = time.perf_counter()
     for epoch in tqdm(range(1, epochs + 1), desc=f"run {run_index}"):
         loss_value = train_epoch(model, train_loader, optimizer, device, config)
         scheduler.step()
         if epoch == 1 or epoch % 10 == 0 or epoch == epochs:
             _log(f"run={run_index} epoch={epoch} loss={loss_value:.6f}", log_file)
-        if epoch % 10 == 0:
+        if save_intermediate and epoch % 10 == 0:
             torch.save(model.state_dict(), checkpoint_dir / "model.pth")
+    train_seconds = time.perf_counter() - train_start
 
     final_checkpoint = checkpoint_dir / "model_best.pth"
     torch.save(model.state_dict(), final_checkpoint)
     parameters = sum(p.numel() for p in model.parameters())
     model = load_model(config, labels, final_checkpoint, device)
     test_config = {**config, "eval": {"batch_size": int(config.get("test_batch_size", 1024))}}
+    test_start = time.perf_counter()
     prediction = predict_labeled_samples(model, image, test_gt, test_config, device)
+    test_seconds = time.perf_counter() - test_start
     metrics = classification_metrics(prediction, test_gt, len(labels))
-    metrics.update({"run": run_index, "seed": seed, "class_names": labels, "parameters": parameters})
+    metrics.update(
+        {
+            "run": run_index,
+            "seed": seed,
+            "class_names": labels,
+            "parameters": parameters,
+            "train_seconds": round(train_seconds, 3),
+            "test_seconds": round(test_seconds, 3),
+        }
+    )
     save_json(metrics, run_dir / f"metrics_run_{run_index}.json")
     return metrics
 
 
-def run_training(config_path: str | Path, fusion_mode: str | None = None) -> Path:
+def _apply_overrides(base: dict, overrides: dict) -> dict:
+    for key, value in overrides.items():
+        if key == "split":
+            base[key] = dict(value)
+        elif isinstance(value, dict) and isinstance(base.get(key), dict):
+            _apply_overrides(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def run_training(
+    config_path: str | Path,
+    fusion_mode: str | None = None,
+    overrides: dict | None = None,
+    run_dir: str | Path | None = None,
+) -> Path:
     raw_config = load_yaml(config_path)
     if fusion_mode is not None:
         raw_config["fusion_mode"] = fusion_mode
+    if overrides:
+        _apply_overrides(raw_config, overrides)
     config = prepare_training_config(raw_config)
     dataset_config = effective_dataset_config(load_yaml(config["dataset_config"]), config)
-    run_dir = next_run_dir(config.get("output_root", "runs_fewshot/fs50"), config["dataset"], config.get("fusion_mode", "spatial"))
-    ensure_dir(run_dir)
-    save_yaml(config, run_dir / "config.yaml")
-    record_protocol(config, dataset_config, run_dir)
+    target_dir = (
+        Path(run_dir)
+        if run_dir is not None
+        else next_run_dir(config.get("output_root", "runs_fewshot/fs50"), config["dataset"], config.get("fusion_mode", "spatial"))
+    )
+    ensure_dir(target_dir)
+    save_yaml(config, target_dir / "config.yaml")
+    record_protocol(config, dataset_config, target_dir)
 
     image, gt, labels = load_dataset(dataset_config)
     device = resolve_device(config.get("device", "cuda:0"))
-    _log(f"dataset={config['dataset']} fusion_mode={config.get('fusion_mode', 'spatial')} image_shape={image.shape} labels={len(labels)}", run_dir / "log.txt")
-    _log(f"device={device} run_dir={run_dir}", run_dir / "log.txt")
+    _log(
+        f"dataset={config['dataset']} fusion_mode={config.get('fusion_mode', 'spatial')} "
+        f"modality={config.get('modality', 'both')} patch={config['patch_size']} "
+        f"dim={config.get('dim', 64)} depth={config.get('depth', 2)} groups={config.get('groups', 8)} "
+        f"image_shape={image.shape} labels={len(labels)}",
+        target_dir / "log.txt",
+    )
+    _log(f"device={device} run_dir={target_dir}", target_dir / "log.txt")
 
     seeds = list(config["seeds"])[: int(config["num_runs"])]
     results = []
     for run_index, seed in enumerate(seeds):
-        result = train_one_run(config, image, gt, labels, run_dir, run_index, int(seed), device)
+        result = train_one_run(config, image, gt, labels, target_dir, run_index, int(seed), device)
         results.append(result)
-        _log(f"run={run_index} oa={result['oa']:.2f} aa={result['aa']:.2f} kappa={result['kappa']:.2f}", run_dir / "log.txt")
-    save_json({"runs": results, "aggregate": aggregate_metrics(results) if len(results) > 1 else None}, run_dir / "metrics.json")
-    return run_dir
+        _log(f"run={run_index} oa={result['oa']:.2f} aa={result['aa']:.2f} kappa={result['kappa']:.2f}", target_dir / "log.txt")
+    save_json({"runs": results, "aggregate": aggregate_metrics(results) if len(results) > 1 else None}, target_dir / "metrics.json")
+    return target_dir
 
 
 def evaluate_run(run_dir: str | Path) -> dict:

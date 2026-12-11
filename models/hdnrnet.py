@@ -21,7 +21,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-FUSION_MODES = ("spatial", "global", "mean")
+FUSION_MODES = ("spatial", "global", "mean", "concat", "pointwise")
+MODALITIES = ("both", "msi_only", "sar_only")
 
 
 class LayerNorm2d(nn.LayerNorm):
@@ -142,18 +143,32 @@ class HeatDiffusionEncoder(nn.Module):
 class CMNRFusion(nn.Module):
     """Context-Guided Cross-Modal Neighborhood Reassembly (18-way joint simplex)."""
 
-    def __init__(self, dim: int, patch_size: int, groups: int = 8, spatial: bool = True) -> None:
+    def __init__(
+        self,
+        dim: int,
+        patch_size: int,
+        groups: int = 8,
+        spatial: bool = True,
+        context_kernel: int = 7,
+        center_prior: float = 3.5,
+        use_boundary_mask: bool = True,
+    ) -> None:
         super().__init__()
         if dim % groups != 0:
             raise ValueError(f"dim ({dim}) must be divisible by groups ({groups})")
+        if context_kernel < 1 or context_kernel % 2 == 0:
+            raise ValueError(f"context_kernel must be a positive odd integer, got {context_kernel}")
         self.dim = dim
         self.groups = groups
         self.spatial = spatial
+        self.context_kernel = int(context_kernel)
+        self.center_prior_value = float(center_prior)
+        self.use_boundary_mask = bool(use_boundary_mask)
         self.context = nn.Sequential(
             nn.Conv2d(2 * dim, dim, 1, bias=False),
             nn.BatchNorm2d(dim),
             nn.GELU(),
-            nn.Conv2d(dim, dim, 7, padding=3, groups=dim, bias=False),
+            nn.Conv2d(dim, dim, self.context_kernel, padding=self.context_kernel // 2, groups=dim, bias=False),
             nn.BatchNorm2d(dim),
             nn.GELU(),
             nn.Conv2d(dim, groups * 18, 1),
@@ -163,7 +178,7 @@ class CMNRFusion(nn.Module):
         valid = F.unfold(torch.ones(1, 1, patch_size, patch_size), 3, padding=1).bool()
         self.register_buffer("valid", valid.repeat(1, 2, 1).unsqueeze(1), persistent=False)
         prior = torch.zeros(1, 1, 18, 1)
-        prior[:, :, [4, 13]] = 3.5
+        prior[:, :, [4, 13]] = self.center_prior_value
         self.register_buffer("center_prior", prior, persistent=False)
 
     def weights(self, msi: torch.Tensor, sar: torch.Tensor) -> torch.Tensor:
@@ -171,7 +186,9 @@ class CMNRFusion(nn.Module):
         if not self.spatial:
             logits = logits.mean(dim=(-2, -1), keepdim=True).expand_as(logits)
         logits = logits.reshape(msi.shape[0], self.groups, 18, -1) + self.center_prior
-        return logits.masked_fill(~self.valid, -torch.inf).softmax(dim=2)
+        if self.use_boundary_mask:
+            logits = logits.masked_fill(~self.valid, -torch.inf)
+        return logits.softmax(dim=2)
 
     def _aggregate(self, features: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
         patches = F.unfold(features, kernel_size=3, padding=1)
@@ -181,6 +198,55 @@ class CMNRFusion(nn.Module):
     def forward(self, msi: torch.Tensor, sar: torch.Tensor) -> torch.Tensor:
         msi_weights, sar_weights = self.weights(msi, sar).split(9, dim=2)
         return self._aggregate(msi, msi_weights) + self._aggregate(sar, sar_weights)
+
+
+class ConcatFusion(nn.Module):
+    """Standard 1x1 channel-concatenation fusion baseline for CMNR ablation."""
+
+    def __init__(self, dim: int) -> None:
+        super().__init__()
+        self.proj = nn.Sequential(
+            nn.Conv2d(2 * dim, dim, 1, bias=False),
+            nn.BatchNorm2d(dim),
+            nn.GELU(),
+        )
+
+    def forward(self, msi: torch.Tensor, sar: torch.Tensor) -> torch.Tensor:
+        return self.proj(torch.cat((msi, sar), dim=1))
+
+
+class PointwiseGateFusion(nn.Module):
+    """Context-guided 1x1 pointwise 2-way cross-modal gating (CMNR w/o 3x3 reassembly)."""
+
+    def __init__(self, dim: int, groups: int = 8, context_kernel: int = 7) -> None:
+        super().__init__()
+        if dim % groups != 0:
+            raise ValueError(f"dim ({dim}) must be divisible by groups ({groups})")
+        if context_kernel < 1 or context_kernel % 2 == 0:
+            raise ValueError(f"context_kernel must be a positive odd integer, got {context_kernel}")
+        self.dim = dim
+        self.groups = groups
+        self.context_kernel = int(context_kernel)
+        self.context = nn.Sequential(
+            nn.Conv2d(2 * dim, dim, 1, bias=False),
+            nn.BatchNorm2d(dim),
+            nn.GELU(),
+            nn.Conv2d(dim, dim, self.context_kernel, padding=self.context_kernel // 2, groups=dim, bias=False),
+            nn.BatchNorm2d(dim),
+            nn.GELU(),
+            nn.Conv2d(dim, groups * 2, 1),
+        )
+        nn.init.zeros_(self.context[-1].weight)
+        nn.init.zeros_(self.context[-1].bias)
+
+    def forward(self, msi: torch.Tensor, sar: torch.Tensor) -> torch.Tensor:
+        batch, _, height, width = msi.shape
+        logits = self.context(torch.cat((msi, sar), dim=1)).reshape(batch, self.groups, 2, height, width)
+        weights = logits.softmax(dim=2)
+        msi_g = msi.reshape(batch, self.groups, self.dim // self.groups, height, width)
+        sar_g = sar.reshape(batch, self.groups, self.dim // self.groups, height, width)
+        fused = msi_g * weights[:, :, 0:1] + sar_g * weights[:, :, 1:2]
+        return fused.reshape_as(msi)
 
 
 class ClassificationHead(nn.Module):
@@ -217,14 +283,24 @@ class HDNRNet(nn.Module):
         depth: int = 2,
         groups: int = 8,
         fusion_mode: str = "spatial",
+        modality: str = "both",
+        use_stem: bool = True,
+        context_kernel: int = 7,
+        center_prior: float = 3.5,
+        use_boundary_mask: bool = True,
         raw_logits: bool = False,
     ) -> None:
         super().__init__()
         patch_size = int(patch_size)
+        depth = int(depth)
         if patch_size < 5 or patch_size % 2 == 0:
             raise ValueError("HDNRNet requires an odd patch_size of at least 5")
+        if depth < 0:
+            raise ValueError(f"depth must be >= 0, got {depth}")
         if fusion_mode not in FUSION_MODES:
             raise ValueError(f"Unsupported fusion_mode {fusion_mode!r}; expected one of {FUSION_MODES}")
+        if modality not in MODALITIES:
+            raise ValueError(f"Unsupported modality {modality!r}; expected one of {MODALITIES}")
 
         self.num_classes = int(num_classes)
         self.patch_size = patch_size
@@ -232,20 +308,52 @@ class HDNRNet(nn.Module):
         self.sar_channels = int(sar_channels)
         self.num_channels = self.spectral_channels + self.sar_channels
         self.dim = int(dim)
-        self.depth = int(depth)
+        self.depth = depth
         self.groups = int(groups)
         self.fusion_mode = fusion_mode
+        self.modality = modality
+        self.use_stem = bool(use_stem)
+        self.context_kernel = int(context_kernel)
+        self.center_prior = float(center_prior)
+        self.use_boundary_mask = bool(use_boundary_mask)
         self.raw_logits = bool(raw_logits)
 
-        self.msi_stem = ModalityShallowEmbedding(self.spectral_channels, self.dim)
-        self.sar_stem = ModalityShallowEmbedding(self.sar_channels, self.dim)
-        self.msi_encoder = HeatDiffusionEncoder(self.patch_size, self.dim, self.depth)
-        self.sar_encoder = HeatDiffusionEncoder(self.patch_size, self.dim, self.depth)
-        self.fusion: CMNRFusion | None = (
-            None
-            if fusion_mode == "mean"
-            else CMNRFusion(self.dim, self.patch_size, groups=self.groups, spatial=(fusion_mode == "spatial"))
+        if not self.use_stem and self.num_channels > self.dim:
+            raise ValueError(f"use_stem=False requires num_channels ({self.num_channels}) <= dim ({self.dim})")
+
+        use_msi = self.modality in ("both", "msi_only")
+        use_sar = self.modality in ("both", "sar_only")
+
+        self.msi_stem: ModalityShallowEmbedding | None = (
+            ModalityShallowEmbedding(self.spectral_channels, self.dim) if (use_msi and self.use_stem) else None
         )
+        self.sar_stem: ModalityShallowEmbedding | None = (
+            ModalityShallowEmbedding(self.sar_channels, self.dim) if (use_sar and self.use_stem) else None
+        )
+        self.msi_encoder: HeatDiffusionEncoder | None = (
+            HeatDiffusionEncoder(self.patch_size, self.dim, self.depth) if (use_msi and self.depth > 0) else None
+        )
+        self.sar_encoder: HeatDiffusionEncoder | None = (
+            HeatDiffusionEncoder(self.patch_size, self.dim, self.depth) if (use_sar and self.depth > 0) else None
+        )
+
+        self.fusion: nn.Module | None
+        if self.modality != "both" or fusion_mode == "mean":
+            self.fusion = None
+        elif fusion_mode == "concat":
+            self.fusion = ConcatFusion(self.dim)
+        elif fusion_mode == "pointwise":
+            self.fusion = PointwiseGateFusion(self.dim, groups=self.groups, context_kernel=self.context_kernel)
+        else:
+            self.fusion = CMNRFusion(
+                self.dim,
+                self.patch_size,
+                groups=self.groups,
+                spatial=(fusion_mode == "spatial"),
+                context_kernel=self.context_kernel,
+                center_prior=self.center_prior,
+                use_boundary_mask=self.use_boundary_mask,
+            )
         self.classifier = ClassificationHead(self.dim, self.num_classes, raw_logits=self.raw_logits)
 
     def _unpack(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -256,9 +364,29 @@ class HDNRNet(nn.Module):
             raise ValueError(f"Expected input [B, 1, {expected[0]}, {expected[1]}, {expected[2]}], got {tuple(x.shape)}")
         return x[:, :self.spectral_channels], x[:, self.spectral_channels:]
 
+    def _encode_msi(self, msi: torch.Tensor) -> torch.Tensor:
+        feat = (
+            self.msi_stem(msi)
+            if self.msi_stem is not None
+            else F.pad(msi, (0, 0, 0, 0, 0, self.dim - self.spectral_channels))
+        )
+        return self.msi_encoder(feat) if self.msi_encoder is not None else feat
+
+    def _encode_sar(self, sar: torch.Tensor) -> torch.Tensor:
+        feat = (
+            self.sar_stem(sar)
+            if self.sar_stem is not None
+            else F.pad(sar, (0, 0, 0, 0, self.spectral_channels, self.dim - self.spectral_channels - self.sar_channels))
+        )
+        return self.sar_encoder(feat) if self.sar_encoder is not None else feat
+
     def forward_features(self, msi: torch.Tensor, sar: torch.Tensor) -> torch.Tensor:
-        msi_feat = self.msi_encoder(self.msi_stem(msi))
-        sar_feat = self.sar_encoder(self.sar_stem(sar))
+        if self.modality == "msi_only":
+            return self._encode_msi(msi)
+        if self.modality == "sar_only":
+            return self._encode_sar(sar)
+        msi_feat = self._encode_msi(msi)
+        sar_feat = self._encode_sar(sar)
         if self.fusion is None:
             return (msi_feat + sar_feat) * 0.5
         return self.fusion(msi_feat, sar_feat)
@@ -304,10 +432,13 @@ class HDNRNet(nn.Module):
 
 __all__ = [
     "FUSION_MODES",
+    "MODALITIES",
     "ModalityShallowEmbedding",
     "HeatDiffusionBlock",
     "HeatDiffusionEncoder",
     "CMNRFusion",
+    "ConcatFusion",
+    "PointwiseGateFusion",
     "ClassificationHead",
     "HDNRNet",
 ]
