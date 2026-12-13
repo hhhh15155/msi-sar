@@ -342,7 +342,20 @@ def run_complexity_benchmark(study_root: Path, gpu: int = 0) -> dict[str, Any]:
 
         for model_name in ACTIVE_MODELS:
             print(f"[complexity] benchmarking {model_name} on {dataset}...", flush=True)
-            model, mode = _build_active_model(model_name, dataset)
+            try:
+                model, mode = _build_active_model(model_name, dataset)
+            except Exception as exc:
+                print(f"[complexity] skipping {model_name} on {dataset}: {exc}", flush=True)
+                results.append(
+                    {
+                        "dataset": dataset,
+                        "model": model_name,
+                        "status": "skipped",
+                        "error": str(exc),
+                        "device": torch.cuda.get_device_name(0) if device.type == "cuda" else "cpu",
+                    }
+                )
+                continue
             model = model.to(device)
             params = sum(p.numel() for p in model.parameters())
 
@@ -449,6 +462,9 @@ def run_complexity_benchmark(study_root: Path, gpu: int = 0) -> dict[str, Any]:
         lines.append("| Model | Params (K) | FLOPs (M) | MACs (M) | Train 200ep GPU (s) | Test GPU (s) |")
         lines.append("| --- | ---: | ---: | ---: | ---: | ---: |")
         for row in [r for r in results if r["dataset"] == dataset]:
+            if row.get("status") == "skipped":
+                lines.append(f"| `{row['model']}` | skipped | skipped | skipped | skipped | skipped |")
+                continue
             flops_str = f"{row['flops_m']:.2f}" if row["flops_m"] is not None else "N/A"
             macs_str = f"{row['macs_m']:.2f}" if row["macs_m"] is not None else "N/A"
             lines.append(
