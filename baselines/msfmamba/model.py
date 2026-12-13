@@ -105,6 +105,47 @@ def _install_mamba_fallback() -> None:
     sys.modules[interface.__name__] = interface
 
 
+def _install_timm_fallback() -> None:
+    """Provide the 3 lightweight timm.models.layers symbols used by vendor MSFMamba."""
+    import collections.abc
+    from itertools import repeat
+
+    def _to_2tuple(x):
+        if isinstance(x, collections.abc.Iterable) and not isinstance(x, str):
+            return tuple(x)
+        return tuple(repeat(x, 2))
+
+    class _DropPath(nn.Module):
+        def __init__(self, drop_prob: float = 0.0, scale_by_keep: bool = True):
+            super().__init__()
+            self.drop_prob = float(drop_prob)
+            self.scale_by_keep = bool(scale_by_keep)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            if self.drop_prob == 0.0 or not self.training:
+                return x
+            keep_prob = 1.0 - self.drop_prob
+            shape = (x.shape[0],) + (1,) * (x.ndim - 1)
+            random_tensor = x.new_empty(shape).bernoulli_(keep_prob)
+            if keep_prob > 0.0 and self.scale_by_keep:
+                random_tensor.div_(keep_prob)
+            return x * random_tensor
+
+    timm_pkg = types.ModuleType("timm")
+    timm_pkg.__path__ = []
+    models_pkg = types.ModuleType("timm.models")
+    models_pkg.__path__ = []
+    layers_mod = types.ModuleType("timm.models.layers")
+    layers_mod.DropPath = _DropPath
+    layers_mod.to_2tuple = _to_2tuple
+    layers_mod.trunc_normal_ = nn.init.trunc_normal_
+    timm_pkg.models = models_pkg
+    models_pkg.layers = layers_mod
+    sys.modules["timm"] = timm_pkg
+    sys.modules["timm.models"] = models_pkg
+    sys.modules["timm.models.layers"] = layers_mod
+
+
 def _official_syn_layer():
     vendor_root = Path(__file__).resolve().parents[2] / "vendor" / "MSFMamba-original"
     if not vendor_root.exists():
@@ -120,10 +161,14 @@ def _official_syn_layer():
     except ImportError:
         _install_mamba_fallback()
     try:
+        importlib.import_module("timm.models.layers")
+    except ImportError:
+        _install_timm_fallback()
+    try:
         return importlib.import_module("model.MSFMamba").Syn_layer
     except ImportError as exc:
         raise RuntimeError(
-            "MSFMamba needs timm and einops. Install the project requirements first."
+            "MSFMamba needs einops. Install the project requirements first."
         ) from exc
 
 

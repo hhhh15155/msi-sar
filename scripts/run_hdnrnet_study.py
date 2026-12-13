@@ -37,10 +37,17 @@ FEWSHOT_MODELS = ("hdnrnet", "dfinet", "ncglf2")
 FEWSHOT_SHOTS = (5, 10, 20, 30)
 ACTIVE_MODELS = ("hdnrnet", "dfinet", "ncglf2", "s2atnet", "softformer", "dcmnet", "thsgr", "msfmamba")
 STAGE_ORDER = ("ablation", "fewshot", "sensitivity_core", "sensitivity_cmnr")
+ALL_STAGES = ("main", *STAGE_ORDER)
 
 DATASET_BASE_CONFIG = {
     "yrd": "yrd_fs50",
     "yrd2509new": "yrd2509new_fs50",
+    "grss07": "grss07_custom",
+}
+
+DATASET_OUTPUT_FOLDER = {
+    "yrd": "fs50",
+    "yrd2509new": "fs50",
     "grss07": "grss07_custom",
 }
 
@@ -82,8 +89,29 @@ def _hdnrnet_task(
 
 
 def make_study_tasks(study_root: Path, stages: tuple[str, ...] = STAGE_ORDER) -> list[dict[str, Any]]:
-    """Build the ordered list of uncompleted ablation & sensitivity tasks."""
+    """Build the ordered list of uncompleted main / ablation / sensitivity tasks."""
     tasks: list[dict[str, Any]] = []
+
+    if "main" in stages:
+        for dataset in DATASETS_ORDERED:
+            setting = DATASET_BASE_CONFIG[dataset]
+            folder = DATASET_OUTPUT_FOLDER[dataset]
+            for model in ACTIVE_MODELS:
+                tasks.append(
+                    {
+                        "key": f"main__{model}__{dataset}",
+                        "stage": "main",
+                        "group": "main",
+                        "variant": model,
+                        "model": model,
+                        "dataset": dataset,
+                        "config": f"configs/{model}_{setting}.yaml",
+                        "target": f"runs_fewshot/{folder}/{model}/{dataset}/run_001",
+                        "require_maps": True,
+                        "meta": {"setting": setting},
+                        "status": "pending",
+                    }
+                )
 
     if "ablation" in stages:
         ablation_specs: list[tuple[str, str, list[str], dict[str, Any]]] = [
@@ -185,7 +213,7 @@ def make_study_tasks(study_root: Path, stages: tuple[str, ...] = STAGE_ORDER) ->
     return tasks
 
 
-def is_valid_completed(target: Path) -> bool:
+def is_valid_completed(target: Path, require_maps: bool = False) -> bool:
     metrics_path = target / "metrics.json"
     protocol_path = target / "training_protocol.json"
     if not metrics_path.is_file() or not protocol_path.is_file():
@@ -203,12 +231,22 @@ def is_valid_completed(target: Path) -> bool:
                 return False
         if protocol.get("training_protocol") != "mghofnet-v1" or int(protocol.get("epochs", 0)) != 200:
             return False
+        if require_maps:
+            if not (target / "labeled_prediction.tif").is_file() or not (target / "labeled_map_info.json").is_file():
+                return False
         return True
     except Exception:
         return False
 
 
 def _prepare_command(task: dict[str, Any], study_root: Path) -> list[str]:
+    if task["stage"] == "main":
+        return [
+            sys.executable,
+            f"scripts/train_eval_{task['model']}.py",
+            "--config",
+            task["config"],
+        ]
     target = ROOT / task["target"]
     if task["model"] == "hdnrnet":
         return [
@@ -477,13 +515,13 @@ def run_complexity_benchmark(study_root: Path, gpu: int = 0) -> dict[str, Any]:
     return payload
 
 
-def summarize_study(study_root: Path) -> Path:
+def summarize_study(study_root: Path, stages: tuple[str, ...] = STAGE_ORDER) -> Path:
     """Aggregate all completed study outputs into Markdown and JSON reports."""
-    tasks = make_study_tasks(study_root)
+    tasks = make_study_tasks(study_root, stages=stages)
     rows: list[dict[str, Any]] = []
     for task in tasks:
         target = ROOT / task["target"]
-        done = is_valid_completed(target)
+        done = is_valid_completed(target, require_maps=bool(task.get("require_maps", False)))
         entry = {
             "key": task["key"],
             "stage": task["stage"],
@@ -515,12 +553,12 @@ def summarize_study(study_root: Path) -> Path:
     (study_root / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
     lines = [
-        "# HDNRNet Ablation & Parameter Sensitivity Study Summary",
+        "# HDNRNet Experiment Queue Summary",
         "",
         f"Updated: `{summary['generated']}` — Completed: **{completed_count}/{len(rows)}**",
         "",
     ]
-    for stage in STAGE_ORDER:
+    for stage in stages:
         stage_rows = [r for r in rows if r["stage"] == stage]
         done_n = sum(1 for r in stage_rows if r["completed"])
         lines.append(f"## Stage: `{stage}` ({done_n}/{len(stage_rows)})")
@@ -596,7 +634,7 @@ def run_queue(
     for task in tasks:
         target = ROOT / task["target"]
         task["log"] = str((log_dir / f"{task['key']}.log").relative_to(ROOT).as_posix())
-        if is_valid_completed(target):
+        if is_valid_completed(target, require_maps=bool(task.get("require_maps", False))):
             task["status"] = "skipped_done"
 
     state: dict[str, Any] = {
@@ -622,15 +660,16 @@ def run_queue(
             task["returncode"] = code
             task["finished"] = now()
             target = ROOT / task["target"]
-            if code == 0 and is_valid_completed(target):
+            req_maps = bool(task.get("require_maps", False))
+            if code == 0 and is_valid_completed(target, require_maps=req_maps):
                 task["status"] = "completed"
             else:
                 task["status"] = "failed"
-                task["error"] = f"exit={code} valid={is_valid_completed(target)}"
+                task["error"] = f"exit={code} valid={is_valid_completed(target, require_maps=req_maps)}"
             del active[key]
             print(f"{now()} {task['status']:10s} {key}", flush=True)
             _save_state(study_root, state)
-            summarize_study(study_root)
+            summarize_study(study_root, stages=stages)
 
         # Launch pending tasks when worker slot & VRAM allow
         if len(active) < workers and any(t["status"] == "pending" for t in tasks):
@@ -646,12 +685,14 @@ def run_queue(
                 if free_mib < reserve_mib + 1024:
                     break
                 target = ROOT / task["target"]
-                if target.exists() and not is_valid_completed(target):
-                    # Clean incomplete leftover from a previously interrupted attempt of this study task only
+                req_maps = bool(task.get("require_maps", False))
+                if target.exists() and not is_valid_completed(target, require_maps=req_maps):
+                    # Clean incomplete leftover from a previously interrupted attempt of this task only
                     import shutil
 
-                    if not target.resolve().is_relative_to(study_root.resolve()):
-                        raise RuntimeError(f"Refusing to touch path outside study_root: {target}")
+                    allowed_root = (ROOT / "runs_fewshot").resolve() if task["stage"] == "main" else study_root.resolve()
+                    if not target.resolve().is_relative_to(allowed_root):
+                        raise RuntimeError(f"Refusing to touch path outside allowed root: {target}")
                     shutil.rmtree(target)
                 cmd = _prepare_command(task, study_root)
                 env = {
@@ -677,7 +718,7 @@ def run_queue(
     state["status"] = "completed" if not failures else "finished_with_failures"
     state["finished"] = now()
     _save_state(study_root, state)
-    summarize_study(study_root)
+    summarize_study(study_root, stages=stages)
     print(f"{now()} queue finished: status={state['status']} failures={len(failures)}", flush=True)
     return 0 if not failures else 1
 
@@ -688,7 +729,7 @@ def main() -> None:
     parser.add_argument(
         "--stages",
         default=",".join(STAGE_ORDER),
-        help="Comma-separated stages to run: ablation,fewshot,sensitivity_core,sensitivity_cmnr",
+        help="Comma-separated stages to run: main,ablation,fewshot,sensitivity_core,sensitivity_cmnr",
     )
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--workers", type=int, default=3)
@@ -702,13 +743,13 @@ def main() -> None:
     study_root = (ROOT / args.study_root).resolve()
     stages = tuple(s.strip() for s in args.stages.split(",") if s.strip())
     for stage in stages:
-        if stage not in STAGE_ORDER:
-            parser.error(f"Unknown stage {stage!r}; choose from {STAGE_ORDER}")
+        if stage not in ALL_STAGES:
+            parser.error(f"Unknown stage {stage!r}; choose from {ALL_STAGES}")
     if not 1 <= args.workers <= 4:
         parser.error("--workers must be between 1 and 4")
 
     if args.summarize:
-        path = summarize_study(study_root)
+        path = summarize_study(study_root, stages=stages)
         print(f"wrote summary: {path}")
         return
     if args.benchmark_only:

@@ -23,21 +23,33 @@
 
 批量队列编排入口见 [run_hdnrnet_study.py](../../scripts/run_hdnrnet_study.py)（含 Stage 0 8 模型复杂度/耗时基准 + 4 阶段 114 项未完成消融与敏感性队列，自动跳过已完成项）。
 
-> 与原 110 已验证 `ls_spatial` 权重逐位等价：独立重构后的 `HDNRNet` 移除了旧原型中闲置的后半 64 通道 Stem 权重（省去 74,112 个零梯度参数），并通过 `HDNRNet.convert_ls_spatial_state_dict` 无损兼容已有 110 checkpoint（CPU 合成前向最大绝对误差 `0.000e+00`）。
+## 统一目录与命名规范
 
-## 已有 5-seed 主实验参考结果
+全部 `HDNRNet` 与现役 7 基线实验结果采用统一命名，不再保留历史探索代号：
 
-以下为 `server110` 与 `server116` 按统一 `mghofnet-v1` 协议（patch 11、200 epochs、AdamW + CosineAnnealingLR、FP32、5 seeds `202201–202205`）已完成的实测记录（OA%，总体标准差 `ddof=0`）：
+| 目录 | 用途与统一命名 |
+| --- | --- |
+| `runs_fewshot/{fs50,grss07_custom}/<model>/<dataset>/run_001/` | 8 个现役模型（`hdnrnet`、`dfinet`、`ncglf2`、`s2atnet`、`softformer`、`dcmnet`、`thsgr`、`msfmamba`）× 3 数据集主实验（含 5-seed 逐类指标、最终权重与最佳 OA 分类图） |
+| `runs/hdnrnet_study/ablation/modality/{msi_only,sar_only}/<dataset>/` | 模态消融（单 MSI / 单 SAR） |
+| `runs/hdnrnet_study/ablation/macro/{base_none,msse_only,fhde_only,msse_fhde,msse_cmnr,fhde_cmnr}/<dataset>/` | 完整 2³ 宏观模块消融（配合主模型 `hdnrnet`） |
+| `runs/hdnrnet_study/ablation/cmnr/{fusion_concat,fusion_pointwise,cmnr_no_prior,cmnr_no_mask,cmnr_k3}/<dataset>/` | CMNR 核心模块细粒度内部消融 |
+| `runs/hdnrnet_study/fewshot/ns{5,10,20,30}/{hdnrnet,dfinet,ncglf2}/<dataset>/run_001/` | 少样本量 $N_s$ 鲁棒性对比 |
+| `runs/hdnrnet_study/sensitivity_core/{patch_size,depth_dim}/<variant>/<dataset>/` | 空间窗口 $P$ 与网络深度×宽度 $(L, D)$ 参数敏感性 |
+| `runs/hdnrnet_study/sensitivity_cmnr/{groups,context_kernel,center_prior}/<variant>/<dataset>/` | CMNR 分组数 $G$、大核尺寸 $k_{\text{ctx}}$ 与中心先验 $\tau$ 敏感性 |
 
-| 方案（历史档案来源） | YRD OA | YRD2509NEW OA | GRSS07 OA | 三集均值 |
+## 已有 5-seed 参考结果（`mghofnet-v1`，5 seeds `202201–202205`，OA% `ddof=0`）
+
+| 模型 / 宏观消融项 | YRD OA | YRD2509NEW OA | GRSS07 OA | 三集均值 |
 | --- | ---: | ---: | ---: | ---: |
-| **HDNRNet (`spatial` / `ls_spatial`，110 实测)** | **92.94 ± 0.45** | **96.15 ± 0.41** | **96.64 ± 0.34** | **95.24** |
-| HDNRNet (`global` / `ls_global`，110 同参数对照) | 92.91 ± 0.47 | 95.98 ± 0.36 | 96.47 ± 0.27 | 95.12 |
-| HDNRNet (`mean` / `P`，116 无重装配对照) | 92.94 ± 0.40 | 96.28 ± 0.51 | 96.12 ± 0.23 | 95.11 |
-| DFI-Net（JSTARS 2024，现役 110 统一基线最高参考） | 90.74 ± 1.07 | 95.66 ± 0.45 | 95.52 ± 0.15 | 93.97 |
-| SoftFormer（ISPRS JPRS 2024，现役原生光学–SAR 参考） | 89.82 ± 0.83 | 93.20 ± 0.87 | 88.86 ± 0.68 | 90.63 |
+| **HDNRNet（完整模型：MSSE + FHDE + CMNR）** | **92.94 ± 0.45** | **96.15 ± 0.41** | **96.64 ± 0.34** | **95.24** |
+| `base_none`（无 MSSE / FHDE / CMNR，116 已测） | 83.18 ± 2.04 | 83.65 ± 1.56 | 79.36 ± 0.26 | 82.06 |
+| `msse_only`（仅 MSSE，116 已测） | 92.78 ± 0.40 | 95.07 ± 0.40 | 90.05 ± 0.16 | 92.63 |
+| `fhde_only`（仅 FHDE，116 已测） | 92.33 ± 0.30 | 94.30 ± 1.16 | 93.79 ± 0.21 | 93.47 |
+| `msse_fhde`（MSSE + FHDE + Mean，116 已测） | 92.94 ± 0.40 | 96.28 ± 0.51 | 96.12 ± 0.23 | 95.11 |
+| DFI-Net（JSTARS 2024，110 统一基线参考） | 90.74 ± 1.07 | 95.66 ± 0.45 | 95.52 ± 0.15 | 93.97 |
+| NCGLF2（Information Fusion 2024，110 统一基线参考） | 91.29 ± 1.21 | 94.58 ± 1.52 | 91.67 ± 0.81 | 92.51 |
 
-> 已完成的实验不自动重跑；上述 `ls_spatial` / `ls_global` 历史结果保留在 `server110` `runs/msi_sar_spatial/20261207_110_0f70d72/`，`P` 保留在 `server116` `runs/m2heat_ablation/20261108_modules_116/private/`。
+> 完整 8 模型 × 3 数据集主实验（含逐类精度与最佳 OA 分类图）及 114 项消融／敏感性实验已按上述统一目录部署至 `server116`（GPU 1，V100 32GB）。
 
 ## 配置与命令
 

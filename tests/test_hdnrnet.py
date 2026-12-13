@@ -182,6 +182,9 @@ class HDNRNetModelTests(unittest.TestCase):
             keys.add(task["key"])
         self.assertEqual(counts, {"ablation": 27, "fewshot": 24, "sensitivity_core": 39, "sensitivity_cmnr": 24})
         self.assertEqual(len(tasks), 114)
+        main_tasks = make_study_tasks(ROOT / "runs_fewshot" / "main_queue", stages=("main",))
+        self.assertEqual(len(main_tasks), 24)
+        self.assertTrue(all(t["require_maps"] for t in main_tasks))
 
     def test_legacy_ls_spatial_state_dict_conversion(self) -> None:
         import torch
