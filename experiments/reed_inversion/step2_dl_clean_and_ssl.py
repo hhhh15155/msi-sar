@@ -568,6 +568,7 @@ def run_cv_acc_model(
     seeds: list[int] = SEEDS,
     plot_patches_norm: np.ndarray | None = None,
     ood_patches_norm: np.ndarray | None = None,
+    map_fn=None,
 ) -> dict:
     """Train ACCDualRegressor (from scratch OR SSL fine-tuning) with direct / decoupled / ecological allometric heads."""
     x_all = torch.from_numpy(patches_norm).to(DEVICE)
@@ -587,6 +588,9 @@ def run_cv_acc_model(
     plot_preds_all = []
     ood_preds_all = []
     n_params = 0
+    map_sum = None
+    map_sq = None
+    map_cnt = 0
 
     for seed in seeds:
         oof = np.zeros(len(y_mass), dtype=np.float64)
@@ -691,6 +695,12 @@ def run_cv_acc_model(
                         ema_cnt += 1
 
             oof[te] = (ema_y / ema_cnt).cpu().numpy()
+            if map_fn is not None:
+                model.eval()
+                mp = map_fn(model, y_mean, y_std, mode).astype(np.float64)
+                map_sum = mp if map_sum is None else map_sum + mp
+                map_sq = mp * mp if map_sq is None else map_sq + mp * mp
+                map_cnt += 1
             if mode != "direct":
                 oof_f[te] = (ema_f / ema_cnt).cpu().numpy()
                 oof_rho[te] = (ema_rho / ema_cnt).cpu().numpy()
@@ -726,6 +736,10 @@ def run_cv_acc_model(
     ens_m["seed_std_rmse"] = float(np.std([m["rmse"] for m in seed_metrics]))
     ens_m["params"] = int(n_params)
     res = {"metrics": ens_m, "oof": ens_oof}
+    if map_sum is not None:
+        mean_map = map_sum / map_cnt
+        res["map_mean"] = mean_map.astype(np.float32)
+        res["map_std"] = np.sqrt(np.maximum(map_sq / map_cnt - mean_map ** 2, 0.0)).astype(np.float32)
     if seed_f_oofs:
         res["oof_f"] = np.mean(seed_f_oofs, axis=0)
         res["oof_rho"] = np.mean(seed_rho_oofs, axis=0)
