@@ -1,13 +1,21 @@
-"""Final Clean Inversion Pipeline: CMCA-Net + Full-Scene Cross-Modal Masked Self-Supervised
-Pretraining (PG-MAE) on YRD2509NEW (600,551 outside-UAV patches, 12 epochs), plus clean DL
-baselines (MLP_center, CNN2D_5x5_GAP, CNN2D_5x5_Center, MS_CBAM_Center, CMCA_Scratch).
+"""CASSL (Center-Anchored Cross-Modal Self-Supervised Model) for 10 m reed AGB inversion.
 
-Zero unused heads/branches (no decoupled f*rho, no CHM_p95 allometry, no PSF5, no LUPI teacher).
-Evaluates strict 30 m-buffered Spatial Block CV (`2D_80m_blocks` primary + `EW_5strips` stress test)
-over 5 fixed seeds [202201..202205] and generates the full 1024x1024 10 m AGB + spread maps.
+Includes:
+  - Full-scene leak-free Cross-Modal Masked Self-Supervised Pretraining (CM-SSL)
+    on YRD2509NEW (600,551 outside-UAV patches, 12 epochs).
+  - Internal encoder branches:
+      OCAB: Optical Center-Anchored Branch (MSI 14 ch)
+      SMDB: SAR Multi-Scale Despeckling Branch (SAR 7 ch)
+      CMGF: Cross-Modal Gated Fusion
+  - Single standard DL baseline: 2D-CNN (center-anchored 5x5 Conv2d regressor)
+  - Ablation: CASSL (w/o SSL)
+
+Evaluates strict 30 m-buffered Spatial Block CV (80 m blocks, primary) and
+Cross-Strip CV (5 E-W strips, stress test) over 5 fixed seeds [202201..202205],
+and exports the full 1024x1024 10 m AGB + spread maps.
 
 Run on server110:
-  CUDA_VISIBLE_DEVICES=0 /home/fangyan/.conda/envs/gjc/bin/python -u -s experiments/reed_inversion/train_cmca_ssl.py
+  CUDA_VISIBLE_DEVICES=0 /home/fangyan/.conda/envs/gjc/bin/python -u -s experiments/reed_inversion/train_cassl.py
 """
 from __future__ import annotations
 
@@ -77,26 +85,14 @@ def normalize_patches(patches: np.ndarray, ch_lo: np.ndarray, ch_hi: np.ndarray,
 
 
 # ==============================================================================
-# Models: Clean DL Baselines + Proposed CMCA-Net
+# Models: Standard 2D-CNN Baseline + Proposed CASSL
 # ==============================================================================
 
-class MLP_Center(nn.Module):
-    def __init__(self, in_ch: int = 21, hidden: int = 64):
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(in_ch, hidden), nn.LayerNorm(hidden), nn.GELU(), nn.Dropout(0.20),
-            nn.Linear(hidden, hidden // 2), nn.LayerNorm(hidden // 2), nn.GELU(), nn.Dropout(0.15),
-            nn.Linear(hidden // 2, 1),
-        )
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.net(x[:, :, 2, 2]).squeeze(-1)
-
-
 class CNN2D_5x5(nn.Module):
-    def __init__(self, in_ch: int = 21, pool_mode: str = "gap"):
+    """Standard 5x5 2D-CNN regression baseline (center-pixel readout)."""
+
+    def __init__(self, in_ch: int = 21):
         super().__init__()
-        self.pool_mode = pool_mode
         self.conv = nn.Sequential(
             nn.Conv2d(in_ch, 32, 3, padding=1), nn.BatchNorm2d(32), nn.GELU(),
             nn.Conv2d(32, 48, 3, padding=1), nn.BatchNorm2d(48), nn.GELU(), nn.Dropout2d(0.15),
@@ -104,34 +100,22 @@ class CNN2D_5x5(nn.Module):
         self.head = nn.Sequential(nn.Linear(48, 24), nn.GELU(), nn.Linear(24, 1))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        f = self.conv(x)
-        h = f.mean(dim=(2, 3)) if self.pool_mode == "gap" else f[:, :, 2, 2]
-        return self.head(h).squeeze(-1)
+        return self.head(self.conv(x)[:, :, 2, 2]).squeeze(-1)
 
 
-class MS_CBAM_Center(nn.Module):
-    def __init__(self, in_ch: int = 21):
-        super().__init__()
-        self.b1 = nn.Sequential(nn.Conv2d(in_ch, 16, 1), nn.BatchNorm2d(16), nn.GELU())
-        self.b3 = nn.Sequential(nn.Conv2d(in_ch, 16, 3, padding=1), nn.BatchNorm2d(16), nn.GELU())
-        self.b5 = nn.Sequential(nn.Conv2d(in_ch, 16, 5, padding=2), nn.BatchNorm2d(16), nn.GELU())
-        self.ca = nn.Sequential(nn.Linear(48, 12), nn.GELU(), nn.Linear(12, 48), nn.Sigmoid())
-        self.sa = nn.Sequential(nn.Conv2d(2, 1, 3, padding=1), nn.Sigmoid())
-        self.head = nn.Sequential(nn.Dropout(0.20), nn.Linear(48, 24), nn.GELU(), nn.Linear(24, 1))
+class CASSLEncoder(nn.Module):
+    """Center-Anchored Cross-Modal Dual-Branch Encoder (MSI 14ch + SAR 7ch, 5x5 patch).
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        f = torch.cat([self.b1(x), self.b3(x), self.b5(x)], dim=1)
-        f = f * self.ca(f.mean(dim=(2, 3))).unsqueeze(-1).unsqueeze(-1)
-        f = f * self.sa(torch.cat([f.mean(dim=1, keepdim=True), f.amax(dim=1, keepdim=True)], dim=1))
-        return self.head(f[:, :, 2, 2]).squeeze(-1)
-
-
-class CMCAEncoder(nn.Module):
-    """Cross-Modal Center-Anchored Dual-Branch Encoder (MSI 14ch + SAR 7ch, 5x5 patch)."""
+    Branches:
+      - OCAB: Optical Center-Anchored Branch
+      - SMDB: SAR Multi-Scale Despeckling Branch
+      - CMGF: Cross-Modal Gated Fusion
+    """
 
     def __init__(self, dim: int = 48):
         super().__init__()
         self.dim = dim
+        # OCAB: Optical Center-Anchored Branch
         self.msi_center = nn.Sequential(
             nn.Linear(14, dim), nn.LayerNorm(dim), nn.GELU(),
             nn.Linear(dim, dim), nn.LayerNorm(dim), nn.GELU(),
@@ -142,6 +126,7 @@ class CMCAEncoder(nn.Module):
         )
         self.msi_ctx_scale = nn.Parameter(torch.tensor(0.25))
 
+        # SMDB: SAR Multi-Scale Despeckling Branch
         self.sar_stats = nn.Sequential(
             nn.Linear(21, dim), nn.LayerNorm(dim), nn.GELU(),
             nn.Linear(dim, dim), nn.LayerNorm(dim), nn.GELU(),
@@ -152,6 +137,7 @@ class CMCAEncoder(nn.Module):
         )
         self.sar_conv_scale = nn.Parameter(torch.tensor(0.25))
 
+        # CMGF: Cross-Modal Gated Fusion
         self.gate_proj = nn.Linear(dim * 2, dim)
         self.cross_proj = nn.Sequential(nn.Linear(dim * 3, dim), nn.LayerNorm(dim), nn.GELU())
         self.out_norm = nn.LayerNorm(dim)
@@ -171,12 +157,12 @@ class CMCAEncoder(nn.Module):
         return z_fused, z_msi, z_sar
 
 
-class PGMAEPretrainer(nn.Module):
-    """Physics-Grouped Cross-Modal & Spatial Masked Autoencoder."""
+class CMSSLPretrainer(nn.Module):
+    """Cross-Modal Masked Self-Supervised Pretrainer (CM-SSL)."""
 
     def __init__(self, dim: int = 48):
         super().__init__()
-        self.encoder = CMCAEncoder(dim=dim)
+        self.encoder = CASSLEncoder(dim=dim)
         self.mask_token = nn.Parameter(torch.zeros(1, 21, 1, 1))
         self.decoder = nn.Sequential(
             nn.Linear(dim * 3, dim * 2), nn.LayerNorm(dim * 2), nn.GELU(), nn.Linear(dim * 2, 42)
@@ -188,10 +174,10 @@ class PGMAEPretrainer(nn.Module):
         return out[:, :21], out[:, 21:]
 
 
-class CMCANet(nn.Module):
-    """CMCA-Net regressor for 10 m reed AGB inversion."""
+class CASSL(nn.Module):
+    """CASSL regressor for 10 m reed AGB inversion."""
 
-    def __init__(self, encoder: CMCAEncoder, dropout: float = 0.20):
+    def __init__(self, encoder: CASSLEncoder, dropout: float = 0.20):
         super().__init__()
         self.encoder = encoder
         d = encoder.dim
@@ -206,7 +192,7 @@ class CMCANet(nn.Module):
 
 
 # ==============================================================================
-# Stage 1: Full-Scene Leak-Free Self-Supervised Pretraining (600,551 patches)
+# Stage 1: Full-Scene Leak-Free Self-Supervised Pretraining (CM-SSL)
 # ==============================================================================
 
 def build_full_unlabeled_pool(cube21, ch_lo, ch_hi, mean, std) -> np.ndarray:
@@ -226,11 +212,11 @@ def build_full_unlabeled_pool(cube21, ch_lo, ch_hi, mean, std) -> np.ndarray:
     return out
 
 
-def pretrain_pg_mae(pool_fp16: np.ndarray, dim: int = 48, epochs: int = 12, batch_size: int = 1024, seed: int = 2026) -> dict:
+def pretrain_cm_ssl(pool_fp16: np.ndarray, dim: int = 48, epochs: int = 12, batch_size: int = 1024, seed: int = 2026) -> dict:
     set_seed(seed)
     t0 = time.time()
     n_ssl = len(pool_fp16)
-    model = PGMAEPretrainer(dim=dim).to(DEVICE)
+    model = CMSSLPretrainer(dim=dim).to(DEVICE)
     opt = torch.optim.AdamW(model.parameters(), lr=2.5e-3, weight_decay=1e-4)
     steps_per_ep = max(1, n_ssl // batch_size)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs * steps_per_ep, eta_min=1e-5)
@@ -280,7 +266,7 @@ def pretrain_pg_mae(pool_fp16: np.ndarray, dim: int = 48, epochs: int = 12, batc
             ep_loss += float(loss.item())
             n_steps += 1
         if (ep + 1) in (1, 6, epochs):
-            print(f"  PG-MAE Epoch {ep+1:2d}/{epochs} | loss={ep_loss/n_steps:.4f} | {time.time()-t0:.1f}s", flush=True)
+            print(f"  CM-SSL Epoch {ep+1:2d}/{epochs} | loss={ep_loss/n_steps:.4f} | {time.time()-t0:.1f}s", flush=True)
 
     del x_all
     torch.cuda.empty_cache()
@@ -310,7 +296,7 @@ def make_map_fn(cube21, ch_lo, ch_hi, mean, std):
     return fn
 
 
-def run_cv_cmca(
+def run_cv_cassl(
     patches_norm: np.ndarray,
     y_mass: np.ndarray,
     splits,
@@ -332,10 +318,10 @@ def run_cv_cmca(
         oof = np.zeros(len(y_mass), dtype=np.float64)
         for fi, (tr, te) in enumerate(splits):
             set_seed(seed + fi * 97)
-            enc = CMCAEncoder(dim=dim)
+            enc = CASSLEncoder(dim=dim)
             if pretrained_sd is not None:
                 enc.load_state_dict(copy.deepcopy(pretrained_sd))
-            model = CMCANet(enc, dropout=0.20).to(DEVICE)
+            model = CASSL(enc, dropout=0.20).to(DEVICE)
             n_params = sum(p.numel() for p in model.parameters())
 
             enc_p = list(model.encoder.parameters())
@@ -424,30 +410,30 @@ def main() -> None:
         print(f"Loaded pretrained encoder from {args.ssl_ckpt}", flush=True)
     else:
         pool = build_full_unlabeled_pool(cube21, ch_lo, ch_hi, mean, std)
-        ssl_sd = pretrain_pg_mae(pool, dim=48, epochs=args.epochs_ssl, batch_size=1024, seed=2026)
+        ssl_sd = pretrain_cm_ssl(pool, dim=48, epochs=args.epochs_ssl, batch_size=1024, seed=2026)
         del pool
-        torch.save(ssl_sd, OUT_DIR / "cmca_ssl_encoder.pt")
+        torch.save(ssl_sd, OUT_DIR / "cassl_ssl_encoder.pt")
 
     map_fn = make_map_fn(cube21, ch_lo, ch_hi, mean, std)
     results = {}
-    for split_name, fl in [("2D_80m_blocks", folds2d), ("EW_5strips", foldsew)]:
+    for split_name, fl in [("Spatial_Block_CV", folds2d), ("Cross_Strip_CV", foldsew)]:
         splits = make_buffer_masks(rows, cols, fl, buffer_px=3)
-        r_scr = run_cv_cmca(pn, y_mass, splits, pretrained_sd=None, dim=48)
-        r_ssl = run_cv_cmca(pn, y_mass, splits, pretrained_sd=ssl_sd, dim=48, map_fn=map_fn if split_name == "2D_80m_blocks" else None)
-        results[split_name] = {"CMCA_Scratch": r_scr["metrics"], "CMCA_SSL": r_ssl["metrics"]}
-        print(f"[{split_name}] Scratch R2={r_scr['metrics']['r2']:+.4f} -> SSL R2={r_ssl['metrics']['r2']:+.4f} RMSE={r_ssl['metrics']['rmse']:.2f}", flush=True)
-        if split_name == "2D_80m_blocks":
+        r_scr = run_cv_cassl(pn, y_mass, splits, pretrained_sd=None, dim=48)
+        r_ssl = run_cv_cassl(pn, y_mass, splits, pretrained_sd=ssl_sd, dim=48, map_fn=map_fn if split_name == "Spatial_Block_CV" else None)
+        results[split_name] = {"CASSL (w/o SSL)": r_scr["metrics"], "CASSL": r_ssl["metrics"]}
+        print(f"[{split_name}] CASSL (w/o SSL) R2={r_scr['metrics']['r2']:+.4f} -> CASSL R2={r_ssl['metrics']['r2']:+.4f} RMSE={r_ssl['metrics']['rmse']:.2f}", flush=True)
+        if split_name == "Spatial_Block_CV":
             amap = r_ssl["map_mean"].copy()
             amap[rows, cols] = r_ssl["oof"]
             np.savez_compressed(
-                OUT_DIR / "cmca_fullmap.npz",
+                OUT_DIR / "cassl_fullmap.npz",
                 agb=amap, model_std=r_ssl["map_std"], label=lbl.astype(np.uint8),
                 uav_rows=rows, uav_cols=cols, uav_oof=r_ssl["oof"], uav_true=y_mass,
             )
 
-    with open(OUT_DIR / "cmca_results.json", "w", encoding="utf-8") as f:
+    with open(OUT_DIR / "cassl_results.json", "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2, ensure_ascii=False)
-    print(f"Done in {time.time()-t0:.1f}s -> {OUT_DIR / 'cmca_results.json'}")
+    print(f"Done in {time.time()-t0:.1f}s -> {OUT_DIR / 'cassl_results.json'}")
 
 
 if __name__ == "__main__":

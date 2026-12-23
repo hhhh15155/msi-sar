@@ -32,9 +32,7 @@ def save_geotiff(path: Path, arr2d: np.ndarray, nodata: float = -9999.0) -> None
 
 
 def main() -> None:
-    npz_path = OUT_DIR / "cmca_fullmap.npz"
-    if not npz_path.exists():
-        npz_path = OUT_DIR / "step3_fullmap.npz"
+    npz_path = OUT_DIR / "cassl_fullmap.npz"
     m = np.load(npz_path)
     agb, sd, lbl = m["agb"], m["model_std"], m["label"].astype(int)
     rows, cols, oof, true = m["uav_rows"], m["uav_cols"], m["uav_oof"], m["uav_true"]
@@ -43,8 +41,8 @@ def main() -> None:
 
     amap = np.where(reed, agb, np.nan)
     smap = np.where(reed, sd, np.nan)
-    save_geotiff(OUT_DIR / "reed_agb_10m_cmca.tif", amap)
-    save_geotiff(OUT_DIR / "reed_agb_std_10m_cmca.tif", smap)
+    save_geotiff(OUT_DIR / "reed_agb_10m_cassl.tif", amap)
+    save_geotiff(OUT_DIR / "reed_agb_std_10m_cassl.tif", smap)
 
     v = amap[np.isfinite(amap)]
     lab6 = lbl == 6
@@ -63,7 +61,7 @@ def main() -> None:
         "labeled_reed_hdnrnet_recall_pct": float((reed & lab6).sum() / lab6.sum() * 100.0),
         "labeled_reed_agb_median_g_m2": float(np.median(agb[lab6])),
     }
-    with open(OUT_DIR / "cmca_reed_map_stats.json", "w", encoding="utf-8") as f:
+    with open(OUT_DIR / "cassl_reed_map_stats.json", "w", encoding="utf-8") as f:
         json.dump(stats, f, indent=2, ensure_ascii=False)
     print(json.dumps(stats, indent=2, ensure_ascii=False))
 
@@ -88,7 +86,7 @@ def main() -> None:
     fig, ax = plt.subplots(1, 3, figsize=(18, 5.6))
     t_im = np.full(agb.shape, np.nan); t_im[rows, cols] = true
     o_im = np.full(agb.shape, np.nan); o_im[rows, cols] = oof
-    for a, im, ttl in zip(ax, [t_im, o_im, o_im - t_im], ["UAV 10 m Truth", "CMCA-Net OOF Prediction", "Error (Pred - Truth)"]):
+    for a, im, ttl in zip(ax, [t_im, o_im, o_im - t_im], ["UAV 10 m Truth", "CASSL OOF Prediction", "Error (Pred - Truth)"]):
         kw = dict(cmap="YlGn", vmin=200, vmax=750) if "Error" not in ttl else dict(cmap="RdBu_r", vmin=-200, vmax=200)
         c = a.imshow(im[r0:r1, c0:c1], **kw)
         a.set_title(ttl, pad=10); a.axis("off"); plt.colorbar(c, ax=a, fraction=0.046, pad=0.03)
@@ -104,7 +102,7 @@ def main() -> None:
     a.scatter(true, oof, s=6, alpha=0.4)
     a.plot([0, 800], [0, 800], "k--")
     a.set_xlabel("UAV 10 m AGB (g/m2)"); a.set_ylabel("Predicted AGB (g/m2)")
-    a.set_title(f"CMCA-Net (PG-MAE) | 2D 80 m Block CV  R2={r2:.3f}, RMSE={rmse:.1f}")
+    a.set_title(f"CASSL | Spatial Block CV  R2={r2:.3f}, RMSE={rmse:.1f}")
     plt.tight_layout(); plt.savefig(OUT_DIR / "fig_scatter_2d.png", dpi=150)
     plt.close()
     print(f"Exported GeoTIFFs & PNGs -> {OUT_DIR}")
